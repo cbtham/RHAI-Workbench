@@ -1,0 +1,86 @@
+# EXPERIMENTAL - Red Hat OpenShift AI code-server + Claude Code instead of opencode (see README.md here).
+#   - Anthropic.claude-code (VSIX) -> code-server built-in extensions; it bundles the Claude Code binary
+#   - claude-wrapper.sh            -> /usr/local/bin/claude and the extension's bundled "claude" path; maps
+#                                     RHOAI_MODEL_* to Claude Code's variables and runs the real binary
+#   - the real binary              -> /usr/local/libexec/claude-code/claude (one copy, used by both)
+#   - managed-settings.json        -> /etc/claude-code/managed-settings.json (highest precedence)
+#   - managed-CLAUDE.md            -> /etc/claude-code/CLAUDE.md (tells the model it is not Claude)
+#
+# Build context is this directory:  podman build -f Containerfile -t <image> .
+ARG BASE_IMAGE=registry.redhat.io/rhoai/odh-workbench-codeserver-datascience-cpu-py312-rhel9@sha256:40bae06a0d70624f9235bd73b4ce9770397f450ddb7ddeefd649d5e13b21a1ce
+
+# -----------------------------------------------------------------------------------------------
+# Stage 1 - check and unpack the vendored artifacts, on the same Red Hat base.
+# The release manifest must carry a valid signature from Anthropic's release key (fingerprint pinned
+# below), and the binary bundled in the VSIX must match the manifest's linux-x64 checksum.
+# -----------------------------------------------------------------------------------------------
+FROM ${BASE_IMAGE} AS staging
+ARG CLAUDE_CODE_VERSION=2.1.326
+ARG CLAUDE_CODE_KEY_FINGERPRINT=31DDDE24DDFAB679F42D7BD2BAA929FF1A7ECACE
+USER 0
+WORKDIR /staging
+COPY artifacts/ ./
+COPY claude-wrapper.sh managed-settings.json managed-CLAUDE.md ./
+RUN set -euo pipefail \
+ && export GNUPGHOME=/staging/gnupg && mkdir -m 0700 "$GNUPGHOME" \
+ && gpg --batch --quiet --import claude-code/claude-code.asc \
+ && gpg --batch --with-colons --list-keys | grep -q "^fpr:::::::::${CLAUDE_CODE_KEY_FINGERPRINT}:" \
+ && gpg --batch --status-fd 1 --verify claude-code/manifest.json.sig claude-code/manifest.json \
+      | grep -q "VALIDSIG ${CLAUDE_CODE_KEY_FINGERPRINT}" \
+ && mkdir -p cs/ext cs/data \
+ && HOME=/staging/cs code-server \
+      --extensions-dir /staging/cs/ext \
+      --user-data-dir /staging/cs/data \
+      --install-extension "claude-code-vscode/Anthropic.claude-code-${CLAUDE_CODE_VERSION}@linux-x64.vsix" \
+ && mv cs/ext/anthropic.claude-code-${CLAUDE_CODE_VERSION}* ext \
+ && test -f ext/package.json \
+ && python3 -I -c 'import hashlib, json, sys; m = json.load(open(sys.argv[1])); assert m["version"] == sys.argv[3], m["version"]; want = m["platforms"]["linux-x64"]["checksum"]; h = hashlib.sha256(open(sys.argv[2], "rb").read()).hexdigest(); assert h == want, (h, want); print("bundled binary matches signed manifest", h)' \
+      claude-code/manifest.json ext/resources/native-binary/claude "${CLAUDE_CODE_VERSION}" \
+ && mkdir -p libexec etc/claude-code \
+ && mv ext/resources/native-binary/claude libexec/claude \
+ && install -m 0755 claude-wrapper.sh ext/resources/native-binary/claude \
+ && install -m 0755 claude-wrapper.sh claude \
+ && python3 -I -c 'import json, sys; json.load(open(sys.argv[1]))' managed-settings.json \
+ && install -m 0644 managed-settings.json etc/claude-code/managed-settings.json \
+ && install -m 0644 managed-CLAUDE.md etc/claude-code/CLAUDE.md \
+ && chmod 0755 libexec/claude \
+ && HOME=/staging/home DISABLE_AUTOUPDATER=1 ./libexec/claude --version \
+ && chmod -R u=rwX,go=rX ext etc \
+ && test -d /usr/lib/code-server/lib/vscode/extensions
+
+# -----------------------------------------------------------------------------------------------
+# Stage 2 - Red Hat base + COPY layers + environment. No RUN.
+# -----------------------------------------------------------------------------------------------
+FROM ${BASE_IMAGE}
+ARG BASE_IMAGE
+ARG CLAUDE_CODE_VERSION=2.1.326
+ARG BUILD_COMMIT=""
+ARG RHOAI_MODEL_URL=""
+ARG RHOAI_MODEL_ID=""
+ARG RHOAI_MODEL_CONTEXT=""
+ARG EXTENSIONS_GALLERY={}
+
+LABEL name="codeserver-claude-code-workbench-experimental" \
+      summary="EXPERIMENTAL OpenShift AI code-server workbench with Claude Code" \
+      description="EXPERIMENTAL Red Hat OpenShift AI code-server workbench with Claude Code ${CLAUDE_CODE_VERSION} configured for a model served from OpenShift AI." \
+      io.k8s.display-name="Code Server + Claude Code (experimental) | CPU | Python 3.12" \
+      org.opencontainers.image.base.name="${BASE_IMAGE}" \
+      org.opencontainers.image.revision="${BUILD_COMMIT}" \
+      claude-code.version="${CLAUDE_CODE_VERSION}"
+
+COPY --from=staging --chown=0:0 /staging/libexec/claude /usr/local/libexec/claude-code/claude
+COPY --from=staging --chown=0:0 /staging/claude /usr/local/bin/claude
+COPY --from=staging --chown=0:0 /staging/ext /usr/lib/code-server/lib/vscode/extensions/anthropic.claude-code-${CLAUDE_CODE_VERSION}-linux-x64
+COPY --from=staging --chown=0:0 /staging/etc/claude-code /etc/claude-code
+
+# NODE_EXTRA_CA_CERTS: Claude Code is a Bun binary; RHOAI mounts the cluster trusted CA bundle here.
+# CLAUDE_CODE_SKIP_AUTH_LOGIN: the VS Code extension reads it from code-server's environment and then
+# never offers the claude.ai / Console sign-in (the wrapper supplies the RHOAI token instead).
+ENV NODE_EXTRA_CA_CERTS=/etc/pki/tls/custom-certs/ca-bundle.crt \
+    CLAUDE_CODE_SKIP_AUTH_LOGIN=1 \
+    EXTENSIONS_GALLERY=${EXTENSIONS_GALLERY} \
+    RHOAI_MODEL_URL=${RHOAI_MODEL_URL} \
+    RHOAI_MODEL_ID=${RHOAI_MODEL_ID} \
+    RHOAI_MODEL_CONTEXT=${RHOAI_MODEL_CONTEXT}
+
+USER 1001
