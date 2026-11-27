@@ -4,7 +4,7 @@ A custom workbench image for Red Hat OpenShift AI (RHOAI) Self-Managed. It start
 
 - the opencode CLI,
 - the opencode VS Code extension,
-- an admin-managed opencode configuration that sends every request to a model served from OpenShift AI, typically through Models-as-a-Service (MaaS).
+- an admin-managed opencode configuration that sends every request to a model served from OpenShift AI, through Models-as-a-Service (MaaS) or directly to the model's inference endpoint ([Direct Model Inference](#direct-model-inference)).
 
 The image is not built from scratch. Its final stage is the unmodified Red Hat image plus three `COPY` layers and some environment variables, with no `RUN` steps. Red Hat's packages, start scripts, health probes and user handling stay exactly as Red Hat ships them.
 
@@ -17,6 +17,8 @@ Tested on Red Hat OpenShift AI 3.5.4 on OpenShift Container Platform 4.21.
 3. Each user creates a MaaS API key, creates a workbench from the image with the environment variables `RHOAI_MODEL_URL` and `RHOAI_MODEL_ID`, and enters the key once in opencode with `/connect` (step 7).
 
 The API key belongs to the user's MaaS subscription, so MaaS applies the subscription's access rules and token limits to every opencode request.
+
+Without MaaS, the same image calls the model's inference endpoint directly, with the deployment's token ([Direct Model Inference](#direct-model-inference)).
 
 ## Configure the model endpoint
 
@@ -33,7 +35,7 @@ opencode takes the endpoint from environment variables. There is no `.env` file 
 
 **The model ID selects the model.** All MaaS models share one endpoint. opencode sends `RHOAI_MODEL_ID` with every request, and MaaS forwards the request to that model if the API key's subscription includes it. To use a different model, give a different model ID: change `RHOAI_MODEL_ID` and restart the workbench. `RHOAI_MODEL_URL` and the saved key stay the same, as long as the key's subscription includes the new model.
 
-[Before you start](#before-you-start-publish-the-model-through-models-as-a-service) has more detail on the MaaS values. For an endpoint outside MaaS, use its base URL and the model ID that its `/models` endpoint lists.
+[Before you start](#before-you-start-publish-the-model-through-models-as-a-service) has more detail on the MaaS values. Without MaaS, [Direct Model Inference](#direct-model-inference) shows where to find all three values.
 
 Set the endpoint in one of two places:
 
@@ -93,31 +95,6 @@ These are set in `config/opencode.json`, so changing them needs a rebuild:
 - **`limit.context` and `limit.output`**: match the model's `--max-model-len`. Because one image can serve workbenches with different models, set them for the smallest model that workbenches may use.
 - **Several models in `/models`**: add one entry per model ID under `providers.rhoai.models`. On the shared MaaS endpoint, all models use the same URL and key, as long as the user's subscription includes them.
 
-## How this maps to Red Hat's documented process
-
-Red Hat documents how to build a custom workbench image on top of a default OpenShift AI image and import it into OpenShift AI. This repository follows that process. Only the content added on top is specific to opencode.
-
-The links point to the OpenShift AI 3.5 documentation. Use the version selector on docs.redhat.com to open the edition for your release.
-
-| Step | Source |
-|---|---|
-| Publish a model through MaaS and give users API keys | [Govern LLM access with Models-as-a-Service](https://docs.redhat.com/en/documentation/red_hat_openshift_ai_self-managed/3.5/html/govern_llm_access_with_models-as-a-service/deploy-and-manage-models-as-a-service): publishing a deployed model, subscriptions with token limits, authorization policies and API keys. The [3.5 release notes](https://docs.redhat.com/en/documentation/red_hat_openshift_ai_self-managed/3.5/html/release_notes/new-features-and-enhancements_relnotes) describe the shared OpenAI-compatible endpoint, where the model name in the request selects the model. |
-| Build on a default OpenShift AI workbench image | [Create a custom image from a default OpenShift AI image](https://docs.redhat.com/en/documentation/red_hat_openshift_ai_self-managed/3.5/html/managing_openshift_ai/creating-custom-workbench-images#creating-a-custom-image-from-default-image_custom-images), in the chapter "Create custom workbench images" of *Managing OpenShift AI*. Copy the image location from the ImageStream in `redhat-ods-applications`, write a Containerfile `FROM` that location, then build and push with podman or an OpenShift BuildConfig. |
-| Follow Red Hat's guidelines for custom images | [Guidelines to create a custom image from your own image](https://docs.redhat.com/en/documentation/red_hat_openshift_ai_self-managed/3.5/html/managing_openshift_ai/creating-custom-workbench-images#creating-a-custom-image-from-your-own-image_custom-images), in the same chapter: put nothing in `$HOME`, use multi-stage builds, and move to a newer base image instead of running `dnf update`. This image follows all three. |
-| Import the image into OpenShift AI | [Import a custom workbench image](https://docs.redhat.com/en/documentation/red_hat_openshift_ai_self-managed/3.5/html/managing_openshift_ai/creating-custom-workbench-images#importing-a-custom-workbench-image_custom-images), in the same chapter (dashboard). Or [Create a custom image by using the ImageStream CRD](https://docs.redhat.com/en/documentation/red_hat_openshift_ai_self-managed/3.5/html/creating_a_workbench/api-custom-image-creating_api-workbench) in *Creating a workbench* (YAML). |
-| Meet the workbench routing requirements | [Migrate custom workbench images to the Kubernetes Gateway API](https://docs.redhat.com/en/documentation/red_hat_openshift_ai_self-managed/3.5/html/managing_resources/introducing-kubernetes-gateway-api_resource-mgmt) in *Managing resources*: serve everything under `${NB_PREFIX}` and answer the health check at `${NB_PREFIX}/api`. The Red Hat base image already does both. This image does not change routing, and step 8 checks it. |
-| Trust a private certificate authority | [Configure a certificate for workbenches](https://docs.redhat.com/en/documentation/red_hat_openshift_ai_self-managed/3.5/html/installing_and_uninstalling_openshift_ai_self-managed/working-with-certificates_certs#configuring-a-certificate-for-workbenches_certs) in *Installing and uninstalling OpenShift AI Self-Managed*. Workbenches get the cluster CA bundle at `/etc/pki/tls/custom-certs/ca-bundle.crt`. For tools that do not read the preset environment variables, the procedure says to pass that path explicitly. `NODE_EXTRA_CA_CERTS` does this for opencode. |
-| Install a VS Code extension into the code-server image at build time | Not in the product documentation, which covers installing extensions from a running workbench ([Working in code-server](https://docs.redhat.com/en/documentation/red_hat_openshift_ai_self-managed/3.5/html/working_in_your_data_science_ide/working_in_code_server)). Red Hat's own build of this base image does it: it vendors pinned `.vsix` files from Open VSX and runs `code-server --install-extension` ([Dockerfile](https://github.com/red-hat-data-services/notebooks/blob/rhoai-3.5/codeserver/ubi9-python-3.12/Dockerfile.konflux.cpu#L239-L244), [Extensions.md](https://github.com/red-hat-data-services/notebooks/blob/rhoai-3.5/codeserver/Extensions.md)). |
-| Version and update workbench images | The ImageStream CRD procedure: one tag per image version, with `opendatahub.io/workbench-image-recommended: 'true'` on the default version. Users choose a version from the **Version selection** list, and change the image of an existing workbench with **Edit workbench** ([Use project workbenches](https://docs.redhat.com/en/documentation/red_hat_openshift_ai_self-managed/3.5/html/working_on_projects/using-project-workbenches_projects)). Red Hat versions its own code-server image the same way (`oc get imagestream code-server-notebook -n redhat-ods-applications -o yaml`). |
-| opencode configuration and policies | opencode docs: [Enterprise](https://opencode.ai/docs/enterprise/), [Policies](https://opencode.ai/docs/policies/), [Config](https://opencode.ai/docs/config/), [Network](https://opencode.ai/docs/network/) |
-| code-server extensions and marketplace | code-server FAQ: [How do I install an extension?](https://coder.com/docs/code-server/FAQ#how-do-i-install-an-extension), [How do I use my own extensions marketplace?](https://coder.com/docs/code-server/FAQ#how-do-i-use-my-own-extensions-marketplace) |
-
-**Support.** Red Hat's procedure [Import a custom workbench image](https://docs.redhat.com/en/documentation/red_hat_openshift_ai_self-managed/3.5/html/managing_openshift_ai/creating-custom-workbench-images#importing-a-custom-workbench-image_custom-images) states:
-
-> Red Hat supports importing custom workbench images into OpenShift AI but does not support the contents of custom images. You are responsible for ensuring that your custom images produce usable workbenches.
-
-This image contains the Red Hat image unchanged. If a problem also occurs in the default Code Server workbench of the same release, the cause is in Red Hat's image, not in the content that this repository adds. Reproduce it on the default workbench before you open a support case.
-
 ## What is in the image
 
 | Component | Location | Behavior |
@@ -132,21 +109,9 @@ This image contains the Red Hat image unchanged. If a problem also occurs in the
 
 Nothing is added under `/opt/app-root/src`. That directory is `$HOME`, and the persistent volume mounted there hides anything the image puts in it, as Red Hat's guidelines warn.
 
-## Repository layout
+## Workbench using MaaS endpoint
 
-```text
-Containerfile                    Two-stage build on the Red Hat base image
-argfile.conf                     Optional: model endpoint built into the image (option B). Holds no secrets.
-.gitattributes                   Keeps Unix line endings in argfile.conf
-artifacts/opencode-cli/          opencode-linux-x64.tar.gz        (downloaded in step 2, not committed)
-artifacts/opencode-vscode/       sst-dev.opencode-<version>.vsix  (downloaded in step 2, not committed)
-config/opencode.json             Managed opencode configuration
-deploy/imagestream.yaml          Cluster-wide import (same result as the dashboard import)
-deploy/buildconfig.yaml          Optional: build inside OpenShift instead of with podman
-deploy/workbench-model-env.yaml  Model endpoint for a workbench, to upload in the dashboard (option A)
-```
-
-## Day 1: build, publish and import
+Publish the model through MaaS, build and import the image (steps 1 to 6), then create workbenches that use the MaaS endpoint with each user's own API key (steps 7 and 8). Without MaaS, follow steps 1 to 6, then [Direct Model Inference](#direct-model-inference).
 
 ### Before you start: publish the model through Models-as-a-Service
 
@@ -268,10 +233,10 @@ Scan and sign the image with your usual tools before you import it, for example 
 
 Use either method:
 
-- **YAML (recommended):** replace `REGISTRY/REPO`, `DIGEST` and `GIT_COMMIT` in [deploy/imagestream.yaml](deploy/imagestream.yaml), then run `oc apply -f deploy/imagestream.yaml`. This follows Red Hat's ImageStream CRD procedure, with the labels and policies that the dashboard sets when it imports an image. It creates tag `3.5` with the version annotations that the day-2 process below uses.
+- **YAML (recommended):** replace `REGISTRY/REPO`, `DIGEST` and `GIT_COMMIT` in [deploy/imagestream.yaml](deploy/imagestream.yaml), then run `oc apply -f deploy/imagestream.yaml`. This follows Red Hat's ImageStream CRD procedure, with the labels and policies that the dashboard sets when it imports an image. It creates tag `3.5` with the version annotations that [updates](#maintenance-update-patching) use.
 - **Dashboard:** click **Settings** → **Environment setup** → **Workbench images** → **Import new image**, as described in Red Hat's procedure "Import a custom workbench image". For the image location, use the digest reference `registry.example.com/ai/codeserver-opencode@sha256:<digest>`. Under software, list Python v3.12, code-server 4.112 and opencode 2.4.1.
 
-YAML is recommended because of day 2. After an image is imported, the dashboard cannot change its location: the field is read-only when you edit the image ([ManageBYONImageModal.tsx](https://github.com/red-hat-data-services/odh-dashboard/blob/rhoai-3.5/frontend/src/pages/BYONImages/BYONImageModal/ManageBYONImageModal.tsx#L155-L158), RHOAI 3.5 branch). Updating through the dashboard alone therefore adds a new entry to the image list for every update, and users must move each workbench to it.
+YAML is recommended because of updates. After an image is imported, the dashboard cannot change its location: the field is read-only when you edit the image ([ManageBYONImageModal.tsx](https://github.com/red-hat-data-services/odh-dashboard/blob/rhoai-3.5/frontend/src/pages/BYONImages/BYONImageModal/ManageBYONImageModal.tsx#L155-L158), RHOAI 3.5 branch). Updating through the dashboard alone therefore adds a new entry to the image list for every update, and users must move each workbench to it.
 
 If your registry requires authentication, a cluster administrator adds its credentials to the cluster's global pull secret, `pull-secret` in the `openshift-config` namespace. The OpenShift procedure is [Update the global cluster pull secret](https://docs.redhat.com/en/documentation/openshift_container_platform/4.21/html/images/managing-images#images-update-global-pull-secret_using-image-pull-secrets). Its steps for `additional-pull-secret` apply only to hosted control planes.
 
@@ -321,7 +286,68 @@ curl -sL -o /dev/null -w '%{http_code}\n' "http://localhost:8888${NB_PREFIX}/api
 
 The redirect comes from Red Hat's NGINX configuration in the base image and follows the NGINX example in that chapter. The chapter's verification step expects `curl -I` to return 200. `curl -I` does not follow redirects, so on Red Hat's code-server image it shows the 302 instead. Kubernetes probes count a redirect as success, and the workbench passes them.
 
-## Day 2: updates
+## Direct Model Inference
+
+Use this when the cluster has no AI gateway or MaaS. opencode then calls the model's own inference endpoint, with a token of the model deployment. The image is the same: build and import it with [steps 1 to 6](#1-pin-the-red-hat-base-image), and set the same variables on the workbench. Only the values differ:
+
+| | MaaS endpoint | Direct inference |
+|---|---|---|
+| `RHOAI_MODEL_URL` | One gateway endpoint for all models | One endpoint for each model deployment |
+| `RHOAI_MODEL_ID` | `publishers/<project>/models/<deployment name>` | The deployment name |
+| Credential | Each user's own API key, with an expiration, entered with `/connect` | A token of the deployment, set as the Secret variable `RHOAI_MODEL_TOKEN`. Shared by everyone who has it, and does not expire. |
+| Access rules, token limits and usage per user | Yes, from subscriptions | No |
+
+Red Hat describes where to find the endpoint and the token in [Making inference requests to deployed models](https://docs.redhat.com/en/documentation/red_hat_openshift_ai_self-managed/3.5/html/deploying_models/making_inference_requests_to_deployed_models).
+
+### 1. Deploy the model with token authentication
+
+In the OpenShift AI dashboard, open **Projects** → your project → **Deployments** → **Deploy model**, and deploy the model with a vLLM serving runtime, for example **vLLM NVIDIA GPU ServingRuntime for KServe**:
+
+- Add the vLLM runtime arguments that opencode needs: `--enable-auto-tool-choice` and `--tool-call-parser=<parser>`, `--reasoning-parser=<parser>` for reasoning models, and `--max-model-len=<tokens>`. [Before you start](#before-you-start-publish-the-model-through-models-as-a-service) explains each one.
+- Check **Require token authentication**. Each **Service account name** gets its own token. To give teams separate tokens that you can revoke one at a time, click **Add a service account** for each team.
+- Check **Make model deployment available through an external route** only if clients outside the cluster need the model. Workbenches on the same cluster use the internal endpoint.
+
+### 2. Get the endpoint, model ID and token
+
+On the project's **Deployments** tab, wait until the model is running, then write down three values:
+
+- **Endpoint:** in the **Inference endpoints** column, click **Internal endpoint** or **Internal and external endpoint**. Copy the **Internal** URL, `https://<deployment name>-predictor.<project>.svc.cluster.local:8443`, and add `/v1`. A workbench on another cluster uses the **External** URL plus `/v1` instead.
+- **Token:** expand the model's row. Under **Token authentication**, copy the **Token secret** of the token you want to use.
+- **Model ID:** the deployment name. The vLLM serving runtime starts vLLM with `--served-model-name={{.Name}}`, so the model ID is the name of the deployment resource, which can differ from its display name. To check it:
+
+  ```bash
+  read -rsp 'Token: ' MODEL_TOKEN; echo
+  curl -s -H "Authorization: Bearer $MODEL_TOKEN" https://<inference endpoint>/v1/models \
+    | python3 -c 'import json, sys; [print(m["id"], m.get("max_model_len")) for m in json.load(sys.stdin)["data"]]'
+  ```
+
+  This prints the model ID and the model's maximum context length, for example `my-model 32768`. It also works in a workbench terminal.
+
+> [!IMPORTANT]
+> `RHOAI_MODEL_URL` must end in `/v1`. The **Inference endpoints** column shows the URL without it. Without `/v1`, every opencode request fails with HTTP 404.
+
+The internal endpoint has a certificate from the OpenShift service CA. OpenShift AI includes that CA in the workbench CA bundle, which opencode trusts through `NODE_EXTRA_CA_CERTS`, so no certificate setup is needed. If NetworkPolicies in the model's project block traffic from other projects, allow the workbench's project, or use the external endpoint.
+
+### 3. Create the workbench
+
+1. Create a workbench with the image **Code Server + opencode | CPU | Python 3.12**. Under **Environment variables**, add `RHOAI_MODEL_URL` (ending in `/v1`) and `RHOAI_MODEL_ID` as a **Config Map**, as in [option A](#option-a-set-the-endpoint-on-the-workbench). Or upload a copy of [deploy/workbench-model-env.yaml](deploy/workbench-model-env.yaml) with your values.
+2. Click **Add more variables**, set **Variable type** to **Secret**, and add the key `RHOAI_MODEL_TOKEN` with the token.
+3. Start the workbench, open a terminal and check the connection:
+
+   ```bash
+   opencode models                          # expect exactly one entry: rhoai/<deployment name>
+   opencode run "Reply with one sentence."
+   ```
+
+Users do not run `/connect`. A key saved with `/connect` takes precedence over `RHOAI_MODEL_TOKEN`, so if the workbench used MaaS before, remove the saved key with `opencode auth logout rhoai`.
+
+To use another model, change all three values under **Edit workbench**, because each deployment has its own endpoint and token, then stop and start the workbench.
+
+**The token is a shared credential.** Anyone who has it can call the model, without token limits or usage per user, until you remove its service account from the deployment. Anyone with edit access to the workbench's project can read the Secret. Give each team its own token (step 1). Use MaaS when every user needs their own key and limits.
+
+**Context length.** The image allows a 32768-token context and up to 8192 output tokens (`limit.context` and `limit.output` in `config/opencode.json`). If the deployment's `--max-model-len` is smaller, longer sessions fail with HTTP 400 `This model's maximum context length is <n> tokens`. Raise `--max-model-len` to 32768 or more, or lower both limits to fit the model and rebuild ([Model settings that are not variables](#model-settings-that-are-not-variables)).
+
+## Maintenance, Update, Patching
 
 ### Only the image changes what runs
 
@@ -422,20 +448,48 @@ Put the previous digest back on the tag with `oc apply`, then restart the affect
 | Symptom | Fix |
 |---|---|
 | `opencode run` fails with `Cannot initialize rhoai/: ... requires an endpoint baseURL` | The workbench does not set `RHOAI_MODEL_URL` and `RHOAI_MODEL_ID`, and the image has none built in. Add them to the workbench's environment variables ([option A](#option-a-set-the-endpoint-on-the-workbench)), then stop and start the workbench. |
-| `Error: Provider request failed with HTTP 401` | No API key is saved, or the key has expired or been revoked. `opencode auth list` shows whether a key is saved. Create a new key and run `/connect`. If you use environment variables, check the `RHOAI_MODEL_TOKEN` Secret. |
+| `Error: Provider request failed with HTTP 401` | No API key is saved, or the key has expired or been revoked. `opencode auth list` shows whether a key is saved. Create a new key and run `/connect`. If you use environment variables, check the `RHOAI_MODEL_TOKEN` Secret. With [direct inference](#direct-model-inference), it must hold a current token of that deployment, and no key from an earlier MaaS setup may be saved: remove one with `opencode auth logout rhoai`. |
 | HTTP 403 from the endpoint | `RHOAI_MODEL_URL` must end in `/v1`. The External API endpoint that **AI asset endpoints** shows is the gateway address without it. Fix the variable, then stop and start the workbench. |
-| HTTP 404 from the endpoint | The endpoint does not know the model ID. On the shared MaaS endpoint, use the full ID from `GET <RHOAI_MODEL_URL>/models`, for example `publishers/<project>/models/<deployment name>`. |
+| HTTP 404 from the endpoint | The endpoint does not know the model ID. On the shared MaaS endpoint, use the full ID from `GET <RHOAI_MODEL_URL>/models`, for example `publishers/<project>/models/<deployment name>`. With [direct inference](#direct-model-inference), `RHOAI_MODEL_URL` must end in `/v1`, and the model ID is the deployment name that the same request lists. |
+| HTTP 400 with `This model's maximum context length is <n> tokens` | The deployment's `--max-model-len` is smaller than the context and output limits in `config/opencode.json`. Raise `--max-model-len`, or lower `limit.context` and `limit.output` and rebuild ([Model settings that are not variables](#model-settings-that-are-not-variables)). |
 | opencode keeps retrying with `HTTP 429` | The subscription's token limit has been reached. Raise the per-minute limit ([Before you start](#before-you-start-publish-the-model-through-models-as-a-service)), or wait until the window resets. |
 | HTTP 400 with `"auto" tool choice requires --enable-auto-tool-choice and --tool-call-parser to be set` | Add these vLLM runtime arguments to the model deployment ([Before you start](#before-you-start-publish-the-model-through-models-as-a-service)). |
 | Replies include the model's reasoning text | Add the `--reasoning-parser` runtime argument for your model to the deployment. |
 | TLS or certificate errors when calling the endpoint | opencode trusts the CA bundle that OpenShift AI mounts at `/etc/pki/tls/custom-certs/ca-bundle.crt`, through `NODE_EXTRA_CA_CERTS`. If the endpoint uses a private CA, add it to the cluster-wide CA bundle or to the OpenShift AI custom CA bundle, then stop and start the workbench ([Configure a certificate for workbenches](https://docs.redhat.com/en/documentation/red_hat_openshift_ai_self-managed/3.5/html/installing_and_uninstalling_openshift_ai_self-managed/working-with-certificates_certs#configuring-a-certificate-for-workbenches_certs)). |
 | The workbench stays in image pull | Check the registry credentials (step 6). |
 
+## How this maps to Red Hat's documented process
+
+Red Hat documents how to build a custom workbench image on top of a default OpenShift AI image and import it into OpenShift AI. This repository follows that process. Only the content added on top is specific to opencode.
+
+The links point to the OpenShift AI 3.5 documentation. Use the version selector on docs.redhat.com to open the edition for your release.
+
+| Step | Source |
+|---|---|
+| Publish a model through MaaS and give users API keys | [Govern LLM access with Models-as-a-Service](https://docs.redhat.com/en/documentation/red_hat_openshift_ai_self-managed/3.5/html/govern_llm_access_with_models-as-a-service/deploy-and-manage-models-as-a-service): publishing a deployed model, subscriptions with token limits, authorization policies and API keys. The [3.5 release notes](https://docs.redhat.com/en/documentation/red_hat_openshift_ai_self-managed/3.5/html/release_notes/new-features-and-enhancements_relnotes) describe the shared OpenAI-compatible endpoint, where the model name in the request selects the model. |
+| Call a deployed model directly, without MaaS | [Making inference requests to deployed models](https://docs.redhat.com/en/documentation/red_hat_openshift_ai_self-managed/3.5/html/deploying_models/making_inference_requests_to_deployed_models) in *Deploying models*: the token in **Token authentication**, the URL in **Inference endpoints**, and the OpenAI-compatible `/v1` paths of the vLLM runtime. [Direct Model Inference](#direct-model-inference) follows it. |
+| Build on a default OpenShift AI workbench image | [Create a custom image from a default OpenShift AI image](https://docs.redhat.com/en/documentation/red_hat_openshift_ai_self-managed/3.5/html/managing_openshift_ai/creating-custom-workbench-images#creating-a-custom-image-from-default-image_custom-images), in the chapter "Create custom workbench images" of *Managing OpenShift AI*. Copy the image location from the ImageStream in `redhat-ods-applications`, write a Containerfile `FROM` that location, then build and push with podman or an OpenShift BuildConfig. |
+| Follow Red Hat's guidelines for custom images | [Guidelines to create a custom image from your own image](https://docs.redhat.com/en/documentation/red_hat_openshift_ai_self-managed/3.5/html/managing_openshift_ai/creating-custom-workbench-images#creating-a-custom-image-from-your-own-image_custom-images), in the same chapter: put nothing in `$HOME`, use multi-stage builds, and move to a newer base image instead of running `dnf update`. This image follows all three. |
+| Import the image into OpenShift AI | [Import a custom workbench image](https://docs.redhat.com/en/documentation/red_hat_openshift_ai_self-managed/3.5/html/managing_openshift_ai/creating-custom-workbench-images#importing-a-custom-workbench-image_custom-images), in the same chapter (dashboard). Or [Create a custom image by using the ImageStream CRD](https://docs.redhat.com/en/documentation/red_hat_openshift_ai_self-managed/3.5/html/creating_a_workbench/api-custom-image-creating_api-workbench) in *Creating a workbench* (YAML). |
+| Meet the workbench routing requirements | [Migrate custom workbench images to the Kubernetes Gateway API](https://docs.redhat.com/en/documentation/red_hat_openshift_ai_self-managed/3.5/html/managing_resources/introducing-kubernetes-gateway-api_resource-mgmt) in *Managing resources*: serve everything under `${NB_PREFIX}` and answer the health check at `${NB_PREFIX}/api`. The Red Hat base image already does both. This image does not change routing, and step 8 checks it. |
+| Trust a private certificate authority | [Configure a certificate for workbenches](https://docs.redhat.com/en/documentation/red_hat_openshift_ai_self-managed/3.5/html/installing_and_uninstalling_openshift_ai_self-managed/working-with-certificates_certs#configuring-a-certificate-for-workbenches_certs) in *Installing and uninstalling OpenShift AI Self-Managed*. Workbenches get the cluster CA bundle at `/etc/pki/tls/custom-certs/ca-bundle.crt`. For tools that do not read the preset environment variables, the procedure says to pass that path explicitly. `NODE_EXTRA_CA_CERTS` does this for opencode. |
+| Install a VS Code extension into the code-server image at build time | Not in the product documentation, which covers installing extensions from a running workbench ([Working in code-server](https://docs.redhat.com/en/documentation/red_hat_openshift_ai_self-managed/3.5/html/working_in_your_data_science_ide/working_in_code_server)). Red Hat's own build of this base image does it: it vendors pinned `.vsix` files from Open VSX and runs `code-server --install-extension` ([Dockerfile](https://github.com/red-hat-data-services/notebooks/blob/rhoai-3.5/codeserver/ubi9-python-3.12/Dockerfile.konflux.cpu#L239-L244), [Extensions.md](https://github.com/red-hat-data-services/notebooks/blob/rhoai-3.5/codeserver/Extensions.md)). |
+| Version and update workbench images | The ImageStream CRD procedure: one tag per image version, with `opendatahub.io/workbench-image-recommended: 'true'` on the default version. Users choose a version from the **Version selection** list, and change the image of an existing workbench with **Edit workbench** ([Use project workbenches](https://docs.redhat.com/en/documentation/red_hat_openshift_ai_self-managed/3.5/html/working_on_projects/using-project-workbenches_projects)). Red Hat versions its own code-server image the same way (`oc get imagestream code-server-notebook -n redhat-ods-applications -o yaml`). |
+| opencode configuration and policies | opencode docs: [Enterprise](https://opencode.ai/docs/enterprise/), [Policies](https://opencode.ai/docs/policies/), [Config](https://opencode.ai/docs/config/), [Network](https://opencode.ai/docs/network/) |
+| code-server extensions and marketplace | code-server FAQ: [How do I install an extension?](https://coder.com/docs/code-server/FAQ#how-do-i-install-an-extension), [How do I use my own extensions marketplace?](https://coder.com/docs/code-server/FAQ#how-do-i-use-my-own-extensions-marketplace) |
+
+**Support.** Red Hat's procedure [Import a custom workbench image](https://docs.redhat.com/en/documentation/red_hat_openshift_ai_self-managed/3.5/html/managing_openshift_ai/creating-custom-workbench-images#importing-a-custom-workbench-image_custom-images) states:
+
+> Red Hat supports importing custom workbench images into OpenShift AI but does not support the contents of custom images. You are responsible for ensuring that your custom images produce usable workbenches.
+
+This image contains the Red Hat image unchanged. If a problem also occurs in the default Code Server workbench of the same release, the cause is in Red Hat's image, not in the content that this repository adds. Reproduce it on the default workbench before you open a support case.
+
 ## References
 
 Red Hat OpenShift AI Self-Managed 3.5 documentation (use the version selector for your release):
 
 - *Govern LLM access with Models-as-a-Service*: [Deploy and manage Models-as-a-Service](https://docs.redhat.com/en/documentation/red_hat_openshift_ai_self-managed/3.5/html/govern_llm_access_with_models-as-a-service/deploy-and-manage-models-as-a-service): publishing models, subscriptions, authorization policies and API keys
+- *Deploying models*: [Making inference requests to deployed models](https://docs.redhat.com/en/documentation/red_hat_openshift_ai_self-managed/3.5/html/deploying_models/making_inference_requests_to_deployed_models): the token and inference endpoints of a deployed model
 - *Release notes*: [New features and enhancements](https://docs.redhat.com/en/documentation/red_hat_openshift_ai_self-managed/3.5/html/release_notes/new-features-and-enhancements_relnotes), including the shared `/v1/chat/completions` endpoint of MaaS
 - *Managing OpenShift AI*: [Create custom workbench images](https://docs.redhat.com/en/documentation/red_hat_openshift_ai_self-managed/3.5/html/managing_openshift_ai/creating-custom-workbench-images): building from a default image, the guidelines for custom images, and the import procedure, which includes the support statement
 - *Creating a workbench*: [Create a custom image by using the ImageStream CRD](https://docs.redhat.com/en/documentation/red_hat_openshift_ai_self-managed/3.5/html/creating_a_workbench/api-custom-image-creating_api-workbench)

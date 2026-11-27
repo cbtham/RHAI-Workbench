@@ -5,14 +5,19 @@
 # Environment variables > Add variable > Variable type: Config Map > Upload, and choose this file.
 # The dashboard reads the keys under data and saves them as a ConfigMap in the project.
 #
-# This file holds no credentials. Users enter their own API key with /connect in opencode.
+# This file holds no credentials. With MaaS, users enter their own API key with /connect in opencode.
+# Without MaaS (README "Direct Model Inference"), add the deployment's token as a separate variable of type
+# Secret, RHOAI_MODEL_TOKEN, never in this file.
 apiVersion: v1
 kind: ConfigMap
 metadata:
   name: opencode-model
 data:
-  # OpenAI-compatible base URL. Must end in /v1: AI asset endpoints in the dashboard shows the address
-  # without it, and without /v1 every request fails with HTTP 403.
+  # OpenAI-compatible base URL. Must end in /v1: the dashboard shows the address without it.
+  # MaaS: the External API endpoint from AI asset endpoints, plus /v1 (HTTP 403 without it).
+  # Direct: the model's internal inference endpoint, plus /v1 (HTTP 404 without it), for example
+  #   https://<deployment name>-predictor.<project>.svc.cluster.local:8443/v1
   RHOAI_MODEL_URL: "https://<maas-gateway-host>/v1"
-  # Model ID, as shown in AI asset endpoints. A different model ID selects a different model.
+  # Model ID. MaaS: as shown in AI asset endpoints. Direct: the deployment name.
+  # A different model ID selects a different model.
   RHOAI_MODEL_ID: "publishers/<project>/models/<deployment name>"

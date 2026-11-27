@@ -28,7 +28,7 @@ metadata:
     opendatahub.io/notebook-image: "true"
   annotations:
     opendatahub.io/notebook-image-name: "Code Server + opencode | CPU | Python 3.12"
-    opendatahub.io/notebook-image-desc: "Red Hat OpenShift AI code-server workbench with the opencode CLI and VS Code extension, for models served from OpenShift AI. Set the environment variables RHOAI_MODEL_URL and RHOAI_MODEL_ID on the workbench, then run /connect in opencode and enter your Models-as-a-Service API key."
+    opendatahub.io/notebook-image-desc: "Red Hat OpenShift AI code-server workbench with the opencode CLI and VS Code extension, for models served from OpenShift AI. Set the environment variables RHOAI_MODEL_URL and RHOAI_MODEL_ID on the workbench. With Models-as-a-Service, run /connect in opencode and enter your API key. Without it, set the model's token as the Secret variable RHOAI_MODEL_TOKEN."
     opendatahub.io/notebook-image-url: "REGISTRY/REPO/codeserver-opencode"
     opendatahub.io/recommended-accelerators: "[]"
 spec:
