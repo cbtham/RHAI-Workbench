@@ -24,9 +24,14 @@ opencode takes the endpoint from environment variables. There is no `.env` file 
 
 | Variable | Value | Where to find it with MaaS |
 |---|---|---|
-| `RHOAI_MODEL_URL` | OpenAI-compatible base URL, ending in `/v1`, for example `https://<maas-gateway-host>/v1` | **Gen AI studio** → **AI asset endpoints** → **View** in the model's **Endpoints** column: the **External API endpoint**. Add `/v1` if it does not end with it. |
+| `RHOAI_MODEL_URL` | OpenAI-compatible base URL. **Must end in `/v1`**, for example `https://<maas-gateway-host>/v1` | **Gen AI studio** → **AI asset endpoints** → **View** in the model's **Endpoints** column: the **External API endpoint**, with `/v1` added |
 | `RHOAI_MODEL_ID` | Model ID, for example `publishers/<project>/models/<deployment name>` | **Gen AI studio** → **AI asset endpoints**: the line under the model name. Hover over it to see the full ID, and use all of it. Or list the IDs with the command in [Before you start](#before-you-start-publish-the-model-through-models-as-a-service). |
 | `RHOAI_MODEL_TOKEN` | Optional API key or token. Set it only as a workbench variable of type Secret, never in the image. Users usually enter their key with `/connect` instead. | **Gen AI studio** → **API keys** |
+
+> [!IMPORTANT]
+> `RHOAI_MODEL_URL` must end in `/v1`. **AI asset endpoints** shows the gateway address without it, for example `https://<maas-gateway-host>/`. Add `v1` to the end: `https://<maas-gateway-host>/v1`. Without `/v1`, every opencode request fails with HTTP 403.
+
+**The model ID selects the model.** All MaaS models share one endpoint. opencode sends `RHOAI_MODEL_ID` with every request, and MaaS forwards the request to that model if the API key's subscription includes it. To use a different model, give a different model ID: change `RHOAI_MODEL_ID` and restart the workbench. `RHOAI_MODEL_URL` and the saved key stay the same, as long as the key's subscription includes the new model.
 
 [Before you start](#before-you-start-publish-the-model-through-models-as-a-service) has more detail on the MaaS values. For an endpoint outside MaaS, use its base URL and the model ID that its `/models` endpoint lists.
 
@@ -42,18 +47,18 @@ Set the endpoint in one of two places:
 
 If both are set, the workbench variable wins. Users cannot change the endpoint from inside opencode: the managed configuration has the highest precedence, and its policies block every other provider.
 
-When you swap the endpoint or model, keys saved with `/connect` keep working if the new model is on the same MaaS gateway and the user's subscription includes it. Otherwise, users create a key for a subscription that includes it and run `/connect` again.
+Keys saved with `/connect` keep working after a swap if the new model is on the same MaaS gateway and the user's subscription includes it. Otherwise, users create a key for a subscription that includes it and run `/connect` again.
 
 ### Option A: set the endpoint on the workbench
 
 This is the default: the image built in [step 4](#4-build) has no endpoint. In the OpenShift AI dashboard, open **Create workbench**, or **Edit workbench** for an existing workbench:
 
 1. Under **Environment variables**, click **Add variable**.
-2. Set **Variable type** to **Config Map**. Under **Key / value**, enter `RHOAI_MODEL_URL` and its value, click **Add another key / value pair**, and enter `RHOAI_MODEL_ID` and its value. The values are in the table above. Instead of typing them, you can choose **Upload** and upload a copy of [deploy/workbench-model-env.yaml](deploy/workbench-model-env.yaml) with your values. **Upload** accepts a ConfigMap YAML file, not a `.env` file.
+2. Set **Variable type** to **Config Map**. Under **Key / value**, enter `RHOAI_MODEL_URL` and its value, **ending in `/v1`**. Click **Add another key / value pair**, and enter `RHOAI_MODEL_ID` and its value. The values are in the table above. Instead of typing them, you can choose **Upload** and upload a copy of [deploy/workbench-model-env.yaml](deploy/workbench-model-env.yaml) with your values. **Upload** accepts a ConfigMap YAML file, not a `.env` file.
 3. Optional, to provide the key without `/connect`: click **Add more variables**, set **Variable type** to **Secret**, and add the key `RHOAI_MODEL_TOKEN`. A key saved with `/connect` takes precedence over it.
 4. Save the workbench.
 
-The dashboard stores the values as a ConfigMap, and a Secret if you added one, in the project. As the dashboard notes, environment variables are set when the workbench starts. To swap the endpoint or model, edit the variables under **Edit workbench**, then stop and start the workbench.
+The dashboard stores the values as a ConfigMap, and a Secret if you added one, in the project. As the dashboard notes, environment variables are set when the workbench starts. To use another model, change `RHOAI_MODEL_ID` under **Edit workbench**, then stop and start the workbench.
 
 To check which endpoint a workbench uses, run `echo "$RHOAI_MODEL_URL $RHOAI_MODEL_ID"` in its terminal.
 
@@ -287,7 +292,7 @@ The change rolls out to every node, which can take some time. OpenShift uses the
 Each user does this:
 
 1. Create an API key: **Gen AI studio** → **API keys** → **Create API key**. Choose your subscription and an expiration, then copy the key. It starts with `sk-oai-` and is shown only once.
-2. In a data science project, create a workbench with the image **Code Server + opencode | CPU | Python 3.12**, version `3.5`. Under **Environment variables**, add `RHOAI_MODEL_URL` and `RHOAI_MODEL_ID` as a Config Map, with the endpoint and model ID from your platform team ([option A](#option-a-set-the-endpoint-on-the-workbench)). Skip this if the endpoint is built into the image ([option B](#option-b-build-the-endpoint-into-the-image)).
+2. In a data science project, create a workbench with the image **Code Server + opencode | CPU | Python 3.12**, version `3.5`. Under **Environment variables**, add `RHOAI_MODEL_URL` (ending in `/v1`) and `RHOAI_MODEL_ID` as a Config Map, with the endpoint and model ID from your platform team ([option A](#option-a-set-the-endpoint-on-the-workbench)). Skip this if the endpoint is built into the image ([option B](#option-b-build-the-endpoint-into-the-image)).
 3. Open the workbench and start opencode: open a terminal and run `opencode`, or click the opencode button in the editor title bar.
 4. Type `/connect`, choose **OpenShift AI** and paste the API key. Or run `opencode auth login rhoai` in a terminal, which shows the same prompt.
 
