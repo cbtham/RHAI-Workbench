@@ -92,7 +92,7 @@ To swap the endpoint or model, change `argfile.conf`, rebuild and follow [Patch 
 
 These are set in `config/opencode.json`, so changing them needs a rebuild:
 
-- **`limit.context` and `limit.output`**: match the model's `--max-model-len`. Because one image can serve workbenches with different models, set them for the smallest model that workbenches may use.
+- **`limit.context` and `limit.output`** (32768 and 16384): `limit.context` must not be larger than the model's `--max-model-len`. `limit.output` is the longest reply opencode asks for. opencode asks for less when the conversation leaves less room in `limit.context`. Because one image can serve workbenches with different models, set `limit.context` for the smallest model that workbenches may use.
 - **Several models in `/models`**: add one entry per model ID under `providers.rhoai.models`. On the shared MaaS endpoint, all models use the same URL and key, as long as the user's subscription includes them.
 
 ## What is in the image
@@ -124,7 +124,7 @@ opencode works with any OpenAI-compatible endpoint. MaaS is the simplest way to 
    |---|---|
    | `--enable-auto-tool-choice` and `--tool-call-parser=<parser>` | opencode sends tool definitions with every request. Without these arguments, vLLM rejects the request with HTTP 400. Use the tool-call parser that vLLM documents for your model family. |
    | `--reasoning-parser=<parser>` | For reasoning models. Without it, the model's thinking text appears in opencode's replies. |
-   | `--max-model-len=<tokens>` | The first request of a session is already about 5,000 to 7,000 tokens (system prompt, tool definitions and the task), and the conversation grows with every step. Use 32768 or more if GPU memory allows, and set `limit.context` to the same value in step 1.4. |
+   | `--max-model-len=<tokens>` | The first request of a session is already about 5,000 to 7,000 tokens (system prompt, tool definitions and the task), and the conversation grows with every step. Use 32768 or more. It must be at least `limit.context` in `config/opencode.json` (32768, step 1.4), or requests fail with HTTP 400. |
 
 3. Also under **Advanced settings**, check **Publish as MaaS**.
 4. Under **Settings** → **MaaS governance** → **Subscriptions**, create a subscription with the user groups, the model and a token limit. Keep **Create authorization policy** checked. MaaS serves a model only when both a subscription and an authorization policy include it.
@@ -192,7 +192,7 @@ The artifacts are not committed (see `.gitignore`): the CLI archive is larger th
 
 The `Containerfile` adds `OPENCODE_DISABLE_AUTOUPDATE` (no self-update), `OPENCODE_DISABLE_MODELS_FETCH` (no model catalogue download from models.dev) and `OPENCODE_DISABLE_FREE_MODELS` (no free hosted models).
 
-Set `limit.context` and `limit.output` to the limits of the model you serve, for example vLLM's `--max-model-len`. You can also ship shared agents, commands and skills under `/etc/opencode/` (see Locations in the [Config](https://opencode.ai/docs/config/) docs).
+`limit.context` (32768) must not be larger than vLLM's `--max-model-len` for any model you serve. `limit.output` (16384) is the longest reply opencode asks for. opencode asks for less when the conversation leaves less room in `limit.context`, so a request never needs more than `limit.context`. You can also ship shared agents, commands and skills under `/etc/opencode/` (see Locations in the [Config](https://opencode.ai/docs/config/) docs).
 
 ### 1.5 Build
 
@@ -345,7 +345,7 @@ To use another model, change all three values under **Edit workbench**, because 
 
 **The token is a shared credential.** Anyone who has it can call the model, without token limits or usage per user, until you remove its service account from the deployment. Anyone with edit access to the workbench's project can read the Secret. Give each team its own token (step 2.1). Use MaaS when every user needs their own key and limits.
 
-**Context length.** The image allows a 32768-token context and up to 8192 output tokens (`limit.context` and `limit.output` in `config/opencode.json`). If the deployment's `--max-model-len` is smaller, longer sessions fail with HTTP 400 `This model's maximum context length is <n> tokens`. Raise `--max-model-len` to 32768 or more, or lower both limits to fit the model and rebuild ([Model settings that are not variables](#model-settings-that-are-not-variables)).
+**Context length.** The image allows a 32768-token context and replies of up to 16384 tokens (`limit.context` and `limit.output` in `config/opencode.json`). The deployment's `--max-model-len` must be 32768 or more. With a smaller value, requests fail with HTTP 400 `This model's maximum context length is <n> tokens`. With `--max-model-len=16384`, every request fails. Lowering `limit.context` instead does not help much, because opencode summarizes the conversation (compaction) once it reaches `limit.context` minus about 16,000 tokens.
 
 ## 3.0 Maintenance, Update, Patching
 
@@ -451,7 +451,7 @@ Put the previous digest back on the tag with `oc apply`, then restart the affect
 | `Error: Provider request failed with HTTP 401` | No API key is saved, or the key has expired or been revoked. `opencode auth list` shows whether a key is saved. Create a new key and run `/connect`. If you use environment variables, check the `RHOAI_MODEL_TOKEN` Secret. With [direct inference](#20-direct-model-inference), it must hold a current token of that deployment, and no key from an earlier MaaS setup may be saved: remove one with `opencode auth logout rhoai`. |
 | HTTP 403 from the endpoint | `RHOAI_MODEL_URL` must end in `/v1`. The External API endpoint that **AI asset endpoints** shows is the gateway address without it. Fix the variable, then stop and start the workbench. |
 | HTTP 404 from the endpoint | The endpoint does not know the model ID. On the shared MaaS endpoint, use the full ID from `GET <RHOAI_MODEL_URL>/models`, for example `publishers/<project>/models/<deployment name>`. With [direct inference](#20-direct-model-inference), `RHOAI_MODEL_URL` must end in `/v1`, and the model ID is the deployment name that the same request lists. |
-| HTTP 400 with `This model's maximum context length is <n> tokens` | The deployment's `--max-model-len` is smaller than the context and output limits in `config/opencode.json`. Raise `--max-model-len`, or lower `limit.context` and `limit.output` and rebuild ([Model settings that are not variables](#model-settings-that-are-not-variables)). |
+| HTTP 400 with `This model's maximum context length is <n> tokens` | The deployment's `--max-model-len` is smaller than `limit.context` in `config/opencode.json` (32768). Raise `--max-model-len` to 32768 or more ([Context length](#23-create-the-workbench)). |
 | opencode keeps retrying with `HTTP 429` | The subscription's token limit has been reached. Raise the per-minute limit ([Before you start](#11-before-you-start-publish-the-model-through-models-as-a-service)), or wait until the window resets. |
 | HTTP 400 with `"auto" tool choice requires --enable-auto-tool-choice and --tool-call-parser to be set` | Add these vLLM runtime arguments to the model deployment ([Before you start](#11-before-you-start-publish-the-model-through-models-as-a-service)). |
 | Replies include the model's reasoning text | Add the `--reasoning-parser` runtime argument for your model to the deployment. |
