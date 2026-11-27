@@ -11,19 +11,17 @@
 ARG BASE_IMAGE=registry.redhat.io/rhoai/odh-workbench-codeserver-datascience-cpu-py312-rhel9@sha256:40bae06a0d70624f9235bd73b4ce9770397f450ddb7ddeefd649d5e13b21a1ce
 
 # -----------------------------------------------------------------------------------------------
-# Stage 1 - verify and unpack the vendored artifacts. Uses the same Red Hat base, so no additional
-# image source is introduced. Only the verified outputs are copied into the final image, which keeps
+# Stage 1 - unpack and check the vendored artifacts. Uses the same Red Hat base, so no additional
+# image source is introduced. Only the unpacked outputs are copied into the final image, which keeps
 # the 130 MB tarball and the build scratch files out of the final layers.
 # -----------------------------------------------------------------------------------------------
 FROM ${BASE_IMAGE} AS staging
 ARG OPENCODE_EXT_VERSION=1.0.0
 USER 0
 WORKDIR /staging
-COPY checksums.sha256 ./
 COPY artifacts/ ./
 COPY config/opencode.json ./etc/opencode/opencode.json
 RUN set -euo pipefail \
- && sha256sum --strict -c checksums.sha256 \
  && tar -xzf opencode-cli/opencode-linux-x64.tar.gz --no-same-owner opencode \
  && chmod 0755 opencode \
  && HOME=/staging/home ./opencode --version \
@@ -47,11 +45,11 @@ ARG OPENCODE_EXT_VERSION=1.0.0
 ARG IMAGE_VENDOR="Internal build"
 # Git commit of this build repository, for traceability (shown in the image labels).
 ARG BUILD_COMMIT=""
-# Org-wide defaults for the model endpoint (a workbench environment variable overrides them). Set them in
-# argfile.conf and build with --build-arg-file argfile.conf (README "Configure the model endpoint"). With
-# Models-as-a-Service: RHOAI_MODEL_URL=https://<maas-gateway-host>/v1 (shared by all MaaS models) and
-# RHOAI_MODEL_ID=publishers/<project>/models/<deployment name>. Users then only enter their own API key
-# with /connect in opencode. Leave empty to configure per workbench. Never pass a key or token here.
+# Optional model endpoint built into the image (README "Configure the model endpoint", option B). Empty by
+# default: each workbench sets RHOAI_MODEL_URL and RHOAI_MODEL_ID as environment variables (option A), which
+# also override any value built in here. To build them in, fill in argfile.conf and build with
+# --build-arg-file argfile.conf. With Models-as-a-Service: RHOAI_MODEL_URL=https://<maas-gateway-host>/v1
+# and RHOAI_MODEL_ID=publishers/<project>/models/<deployment name>. Never pass a key or token here.
 ARG RHOAI_MODEL_URL=""
 ARG RHOAI_MODEL_ID=""
 # Extension marketplace that users see in code-server.

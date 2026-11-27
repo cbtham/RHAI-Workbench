@@ -1,5 +1,5 @@
-# Model endpoint for one workbench (README "Configure the model endpoint", option B). Overrides the endpoint
-# built into the image, if any.
+# Model endpoint for one workbench (README "Configure the model endpoint", option A, the default).
+# Overrides an endpoint built into the image, if any.
 #
 # Replace the two values, then in the OpenShift AI dashboard: Create workbench (or Edit workbench) >
 # Environment variables > Add variable > Variable type: Config Map > Upload, and choose this file.

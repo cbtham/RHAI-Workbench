@@ -13,10 +13,10 @@ Tested on Red Hat OpenShift AI 3.5.4 on OpenShift Container Platform 4.21.
 ## How it fits together
 
 1. The platform team deploys a model in OpenShift AI and publishes it through MaaS ([Before you start](#before-you-start-publish-the-model-through-models-as-a-service)).
-2. The platform team builds this image with the MaaS endpoint and a default model ID baked in, and imports it into OpenShift AI (steps 1 to 6).
-3. Each user creates a workbench from the image, creates a MaaS API key in the dashboard, and enters it once in opencode with `/connect` (step 7). Users set no environment variables.
+2. The platform team builds this image and imports it into OpenShift AI (steps 1 to 6). The image contains no endpoint, model or key.
+3. Each user creates a MaaS API key, creates a workbench from the image with the environment variables `RHOAI_MODEL_URL` and `RHOAI_MODEL_ID`, and enters the key once in opencode with `/connect` (step 7).
 
-With the endpoint built into the image, users configure only their API key. To set the endpoint on each workbench instead, see [Configure the model endpoint](#configure-the-model-endpoint). The API key belongs to the user's MaaS subscription, so MaaS applies the subscription's access rules and token limits to every opencode request.
+The API key belongs to the user's MaaS subscription, so MaaS applies the subscription's access rules and token limits to every opencode request.
 
 ## Configure the model endpoint
 
@@ -30,19 +30,36 @@ opencode takes the endpoint from environment variables. There is no `.env` file 
 
 [Before you start](#before-you-start-publish-the-model-through-models-as-a-service) shows how to find the MaaS values. For an endpoint outside MaaS, use its base URL and the model ID that its `/models` endpoint lists.
 
-Set the endpoint in one of two places, or in both:
+Set the endpoint in one of two places:
 
-| | A: built into the image | B: on a workbench |
+| | A: on the workbench (default) | B: built into the image (optional) |
 |---|---|---|
-| Where | [argfile.conf](argfile.conf), passed to `podman build`, or `buildArgs` in a BuildConfig | **Environment variables** of the workbench, in the OpenShift AI dashboard |
-| Set by | Platform team | Whoever creates or edits the workbench |
-| Applies to | Every workbench that uses the image | One workbench |
-| To swap the endpoint | Edit, rebuild and update the image digest, then users restart their workbenches | Edit the variables, then restart the workbench |
-| Typical use | One approved model for everyone, the usual setup with MaaS | Another model for some workbenches, an endpoint outside MaaS, or trying a model before you build it in |
+| Where | **Environment variables** of the workbench, in the OpenShift AI dashboard | [argfile.conf](argfile.conf), passed to `podman build`, or `buildArgs` in a BuildConfig |
+| Set by | Whoever creates or edits the workbench | Platform team |
+| Applies to | One workbench | Every workbench that uses the image |
+| To swap the endpoint | Edit the variables, then restart the workbench | Edit, rebuild and update the image digest, then users restart their workbenches |
+| Typical use | Nothing hardcoded: one image for every model and endpoint | One approved model for everyone, so that users set no variables |
 
-A workbench variable overrides the value built into the image, so you can build in a default and override it where needed. Users cannot change the endpoint from inside opencode: the managed configuration has the highest precedence, and its policies block every other provider.
+If both are set, the workbench variable wins. Users cannot change the endpoint from inside opencode: the managed configuration has the highest precedence, and its policies block every other provider.
 
-### Option A: build the endpoint into the image
+When you swap the endpoint or model, keys saved with `/connect` keep working if the new model is on the same MaaS gateway and the user's subscription includes it. Otherwise, users create a key for a subscription that includes it and run `/connect` again.
+
+### Option A: set the endpoint on the workbench
+
+This is the default: the image built in [step 4](#4-build) has no endpoint. In the OpenShift AI dashboard, open **Create workbench**, or **Edit workbench** for an existing workbench:
+
+1. Under **Environment variables**, click **Add variable**.
+2. Set **Variable type** to **Config Map**. Under **Key / value**, add two pairs: `RHOAI_MODEL_URL` and `RHOAI_MODEL_ID`, with the values from the table above. Instead of typing them, you can choose **Upload** and upload a copy of [deploy/workbench-model-env.yaml](deploy/workbench-model-env.yaml) with your values. **Upload** accepts a ConfigMap YAML file, not a `.env` file.
+3. Optional, to provide the key without `/connect`: click **Add more variables**, set **Variable type** to **Secret**, and add the key `RHOAI_MODEL_TOKEN`. A key saved with `/connect` takes precedence over it.
+4. Save the workbench.
+
+The dashboard stores the values as a ConfigMap, and a Secret if you added one, in the project. As the dashboard notes, environment variables are set when the workbench starts. To swap the endpoint or model, edit the variables under **Edit workbench**, then stop and start the workbench.
+
+To check which endpoint a workbench uses, run `echo "$RHOAI_MODEL_URL $RHOAI_MODEL_ID"` in its terminal.
+
+### Option B: build the endpoint into the image
+
+Use this to give every workbench the same endpoint, so that users set no variables. A workbench that sets its own variables (option A) still overrides it.
 
 1. In [argfile.conf](argfile.conf), remove the `#` in front of both variables and fill in the values. Write one `NAME=value` per line, with no quotes and no spaces around `=`, because podman takes everything after `=` literally:
 
@@ -51,27 +68,14 @@ A workbench variable overrides the value built into the image, so you can build 
    RHOAI_MODEL_ID=publishers/team-models/models/my-model
    ```
 
-2. Build with `--build-arg-file argfile.conf` ([step 4](#4-build)). This podman option needs podman 4.5 or later. Docker has no equivalent, so with Docker, pass each value with `--build-arg NAME=value`. A `--build-arg` also overrides the same variable from the file.
+2. Add `--build-arg-file argfile.conf` to the build command in [step 4](#4-build). This podman option needs podman 4.5 or later. Docker has no equivalent, so with Docker, pass each value with `--build-arg NAME=value`. A `--build-arg` also overrides the same variable from the file.
 3. Commit `argfile.conf`, so that every image can be traced to the endpoint it was built with. The file holds no secret.
 
 A BuildConfig cannot read `argfile.conf`. Put the same two values in `spec.strategy.dockerStrategy.buildArgs` of [deploy/buildconfig.yaml](deploy/buildconfig.yaml) instead.
 
 Anyone who can pull the image can read these values, for example with `podman inspect`. Never put an API key or token in `argfile.conf` or in a build argument.
 
-**To swap the endpoint or model**, change `argfile.conf`, rebuild and follow [Patch update: new digest on the same tag](#patch-update-new-digest-on-the-same-tag). Each workbench uses the new values after its next restart. Keys saved with `/connect` keep working if the new model is on the same MaaS gateway and the user's subscription includes it. Otherwise, users create a key for a subscription that includes it and run `/connect` again.
-
-### Option B: set the endpoint on a workbench
-
-Use an image without a built-in endpoint (leave `argfile.conf` commented out), or override the built-in one. In the OpenShift AI dashboard, open **Create workbench**, or **Edit workbench** for an existing workbench:
-
-1. Under **Environment variables**, click **Add variable**.
-2. Set **Variable type** to **Config Map**. Under **Key / value**, add two pairs: `RHOAI_MODEL_URL` and `RHOAI_MODEL_ID`, with the values from the table above. Instead of typing them, you can choose **Upload** and upload a copy of [deploy/workbench-model-env.yaml](deploy/workbench-model-env.yaml) with your values. **Upload** accepts a ConfigMap YAML file, not a `.env` file.
-3. Optional, to provide the key without `/connect`: click **Add more variables**, set **Variable type** to **Secret**, and add the key `RHOAI_MODEL_TOKEN`. A key saved with `/connect` takes precedence over it.
-4. Save the workbench.
-
-The dashboard stores the values as a ConfigMap, and a Secret if you added one, in the project. As the dashboard notes, environment variables are set when the workbench starts: after you change them, stop and start the workbench.
-
-To check which endpoint a workbench uses, run `echo "$RHOAI_MODEL_URL $RHOAI_MODEL_ID"` in its terminal.
+To swap the endpoint or model, change `argfile.conf`, rebuild and follow [Patch update: new digest on the same tag](#patch-update-new-digest-on-the-same-tag). Each workbench uses the new values after its next restart, unless it sets its own variables.
 
 ### What users see in opencode
 
@@ -81,7 +85,7 @@ To check which endpoint a workbench uses, run `echo "$RHOAI_MODEL_URL $RHOAI_MOD
 
 These are set in `config/opencode.json`, so changing them needs a rebuild:
 
-- **`limit.context` and `limit.output`**: match the model's `--max-model-len`. When you swap to a model with a smaller context, lower them as well. With option B, set them for the smallest model that workbenches may use.
+- **`limit.context` and `limit.output`**: match the model's `--max-model-len`. Because one image can serve workbenches with different models, set them for the smallest model that workbenches may use.
 - **Several models in `/models`**: add one entry per model ID under `providers.rhoai.models`. On the shared MaaS endpoint, all models use the same URL and key, as long as the user's subscription includes them.
 
 ## How this maps to Red Hat's documented process
@@ -127,15 +131,14 @@ Nothing is added under `/opt/app-root/src`. That directory is `$HOME`, and the p
 
 ```text
 Containerfile                    Two-stage build on the Red Hat base image
-argfile.conf                     Model endpoint built into the image (option A). Holds no secrets.
+argfile.conf                     Optional: model endpoint built into the image (option B). Holds no secrets.
 .gitattributes                   Keeps Unix line endings in argfile.conf
-checksums.sha256                 SHA-256 of every vendored artifact; the build fails on a mismatch
 artifacts/opencode-cli/          opencode-linux-x64.tar.gz        (downloaded in step 2, not committed)
 artifacts/opencode-vscode/       sst-dev.opencode-<version>.vsix  (downloaded in step 2, not committed)
 config/opencode.json             Managed opencode configuration
 deploy/imagestream.yaml          Cluster-wide import (same result as the dashboard import)
 deploy/buildconfig.yaml          Optional: build inside OpenShift instead of with podman
-deploy/workbench-model-env.yaml  Model endpoint for one workbench, to upload in the dashboard (option B)
+deploy/workbench-model-env.yaml  Model endpoint for a workbench, to upload in the dashboard (option A)
 ```
 
 ## Day 1: build, publish and import
@@ -158,7 +161,7 @@ opencode works with any OpenAI-compatible endpoint. MaaS is the simplest way to 
 
 **Size token limits for an agent.** Every opencode step sends the whole conversation again, so one task can use tens of thousands of tokens in a minute. With a limit of 10,000 tokens per minute, opencode receives HTTP 429 after one or two steps and keeps retrying, which looks like a hang. Allow several steps per minute for each user, and cap total use with a longer window, such as hours or days.
 
-Write down two values for `argfile.conf` in step 4:
+Write down two values for the workbench environment variables (step 7):
 
 - **Endpoint:** all MaaS models share one OpenAI-compatible endpoint, `https://<maas-gateway-host>/v1`. The dashboard shows it under **Gen AI studio** → **AI asset endpoints** → **View**. You can also get it with `oc`:
 
@@ -187,7 +190,7 @@ oc get imagestream code-server-notebook -n redhat-ods-applications \
 
 Take the tag of your RHOAI release, the one annotated `opendatahub.io/workbench-image-recommended: "true"`. Set `BASE_IMAGE` in the `Containerfile` to its `registry.redhat.io/...@sha256:...` reference. Your image then starts from exactly the image Red Hat ships for this release.
 
-### 2. Vendor and verify the artifacts
+### 2. Download the artifacts
 
 Download the versions you have approved:
 
@@ -201,26 +204,15 @@ curl -fL -o "artifacts/opencode-vscode/sst-dev.opencode-${OPENCODE_EXT_VERSION}.
   "https://open-vsx.org/api/sst-dev/opencode/${OPENCODE_EXT_VERSION}/file/sst-dev.opencode-${OPENCODE_EXT_VERSION}.vsix"
 ```
 
-For the versions already pinned in this repository, check the downloads against the committed checksums:
+Review and scan the files with your usual process before you build.
 
-```bash
-(cd artifacts && sha256sum -c ../checksums.sha256)
-```
-
-When you move to new versions, review and scan the new files with your usual process, then record their checksums and commit `checksums.sha256`:
-
-```bash
-(cd artifacts && sha256sum opencode-cli/opencode-linux-x64.tar.gz \
-  "opencode-vscode/sst-dev.opencode-${OPENCODE_EXT_VERSION}.vsix") > checksums.sha256
-```
-
-The artifacts themselves are not committed (see `.gitignore`): the CLI archive is larger than GitHub's 100 MB file limit. If your process requires it, keep the approved files in your internal artifact repository. The build checks every file against `checksums.sha256` and stops on any mismatch. It also stops if the extension is not compatible with the code-server version in the base image. Red Hat downloads the extensions in its own image from the same Open VSX URL format ([Extensions.md](https://github.com/red-hat-data-services/notebooks/blob/rhoai-3.5/codeserver/Extensions.md)).
+The artifacts are not committed (see `.gitignore`): the CLI archive is larger than GitHub's 100 MB file limit. If your process requires it, keep the approved files in your internal artifact repository. The build stops if the extension is not compatible with the code-server version in the base image. Red Hat downloads the extensions in its own image from the same Open VSX URL format ([Extensions.md](https://github.com/red-hat-data-services/notebooks/blob/rhoai-3.5/codeserver/Extensions.md)).
 
 ### 3. Review the opencode configuration
 
 `config/opencode.json` becomes `/etc/opencode/opencode.json`. That is the managed configuration file that opencode reads on Linux with the highest precedence ([Enterprise](https://opencode.ai/docs/enterprise/), [Config](https://opencode.ai/docs/config/)). The configuration:
 
-- Defines one provider, `rhoai`, named "OpenShift AI", with opencode's built-in OpenAI-compatible client, so nothing is downloaded at runtime. The base URL and model ID come from the environment variables `RHOAI_MODEL_URL` and `RHOAI_MODEL_ID`, built into the image or set on a workbench ([Configure the model endpoint](#configure-the-model-endpoint)).
+- Defines one provider, `rhoai`, named "OpenShift AI", with opencode's built-in OpenAI-compatible client, so nothing is downloaded at runtime. The base URL and model ID come from the environment variables `RHOAI_MODEL_URL` and `RHOAI_MODEL_ID`, set on the workbench or built into the image ([Configure the model endpoint](#configure-the-model-endpoint)).
 - Takes the API key from the user. Each user enters their own key once with `/connect` (step 7), and opencode saves it on the workbench's persistent volume. A `RHOAI_MODEL_TOKEN` environment variable also works, for example for automation. A key saved with `/connect` takes precedence over it.
 - Sets policies that deny every other provider (`provider.use`) and web search (`websearch.use`). Connecting integrations and accounts (`integration.connect`) is denied for everything except `rhoai`, so `/connect` offers only "OpenShift AI". Users can enter their key but cannot connect other providers or services.
 - Sets `"share": "disabled"`, so sessions cannot be published as share links, and `"update": "disable"`.
@@ -231,12 +223,11 @@ Set `limit.context` and `limit.output` to the limits of the model you serve, for
 
 ### 4. Build
 
-Fill in the endpoint and model ID in `argfile.conf` ([option A](#option-a-build-the-endpoint-into-the-image)). To set them on each workbench instead ([option B](#option-b-set-the-endpoint-on-a-workbench)), leave the file commented out.
+By default, the image has no endpoint: each workbench sets it ([option A](#option-a-set-the-endpoint-on-the-workbench)). To build one in instead ([option B](#option-b-build-the-endpoint-into-the-image)), fill in `argfile.conf` and add `--build-arg-file argfile.conf` to this command.
 
 ```bash
 podman login registry.redhat.io
 podman build --platform linux/amd64 -f Containerfile \
-  --build-arg-file argfile.conf \
   --build-arg BUILD_COMMIT="$(git rev-parse --short HEAD)" \
   -t registry.example.com/ai/codeserver-opencode:3.5-opencode2.4.1-1 .
 ```
@@ -246,7 +237,7 @@ podman build --platform linux/amd64 -f Containerfile \
 | `BASE_IMAGE` | RHOAI 3.5.4 code-server image, by digest | Red Hat base image (step 1) |
 | `OPENCODE_VERSION` | `2.4.1` | Image label. Must match the vendored CLI, whose version is printed in the build log. |
 | `OPENCODE_EXT_VERSION` | `1.0.0` | Version of the vendored `.vsix` |
-| `RHOAI_MODEL_URL`, `RHOAI_MODEL_ID` | empty | Default endpoint and model for every workbench, set in `argfile.conf` ([option A](#option-a-build-the-endpoint-into-the-image)). Users then only enter their API key. Workbench environment variables override these defaults. Never pass an API key or token as a build argument. |
+| `RHOAI_MODEL_URL`, `RHOAI_MODEL_ID` | empty | Optional endpoint and model built into the image, usually set in `argfile.conf` ([option B](#option-b-build-the-endpoint-into-the-image)). Leave empty to set them on each workbench ([option A](#option-a-set-the-endpoint-on-the-workbench)). Never pass an API key or token as a build argument. |
 | `EXTENSIONS_GALLERY` | `{}` | Extension marketplace for users: `{}` for none, `""` for the public Open VSX, or the JSON of an internal Open VSX mirror |
 | `BUILD_COMMIT`, `IMAGE_VENDOR` | empty, `Internal build` | Image labels for traceability |
 
@@ -293,15 +284,13 @@ The change rolls out to every node, which can take some time. OpenShift uses the
 Each user does this:
 
 1. Create an API key: **Gen AI studio** → **API keys** → **Create API key**. Choose your subscription and an expiration, then copy the key. It starts with `sk-oai-` and is shown only once.
-2. In a data science project, create a workbench with the image **Code Server + opencode | CPU | Python 3.12**, version `3.5`. If the endpoint is built into the image, the workbench needs no environment variables. Otherwise, set them now ([option B](#option-b-set-the-endpoint-on-a-workbench)).
+2. In a data science project, create a workbench with the image **Code Server + opencode | CPU | Python 3.12**, version `3.5`. Under **Environment variables**, add `RHOAI_MODEL_URL` and `RHOAI_MODEL_ID` as a Config Map, with the endpoint and model ID from your platform team ([option A](#option-a-set-the-endpoint-on-the-workbench)). Skip this if the endpoint is built into the image ([option B](#option-b-build-the-endpoint-into-the-image)).
 3. Open the workbench and start opencode: open a terminal and run `opencode`, or click the opencode button in the editor title bar.
 4. Type `/connect`, choose **OpenShift AI** and paste the API key. Or run `opencode auth login rhoai` in a terminal, which shows the same prompt.
 
 opencode saves the key in its database on the workbench's persistent volume (`~/.local/share/opencode/opencode.db`). The key survives restarts and image updates, so each workbench needs it only once. As with a Secret in the project, anyone with edit access to the project can read it.
 
 When the key expires or is revoked, opencode reports HTTP 401. Create a new key and run `/connect` again. The new key works at once, without a restart. `opencode auth logout rhoai` removes a saved key.
-
-**Alternative: workbench environment variables.** To use another model or endpoint on one workbench, or to provide the key without `/connect`, set environment variables on the workbench ([option B](#option-b-set-the-endpoint-on-a-workbench)).
 
 ### 8. Check it in the workbench terminal
 
@@ -341,11 +330,11 @@ Users cannot update or replace any of the components:
 |---|---|---|---|---|
 | Red Hat fixes to the base image (RHOAI z-stream upgrade, for example 3.5.4 to 3.5.5) | Yes | `BASE_IMAGE` | New digest on the existing tag `3.5` | Next workbench restart |
 | New RHOAI minor release (for example 3.5 to 3.6) | Yes | `BASE_IMAGE`, to the digest of Red Hat's new tag | New tag `3.6`, marked recommended. `3.5` is no longer recommended. | When the user selects the new version |
-| opencode CLI or extension version | Yes | Artifacts, `checksums.sha256`, `OPENCODE_VERSION`, `OPENCODE_EXT_VERSION` | New digest on the current tag, or a new tag if users should opt in | Next restart, or when selected |
+| opencode CLI or extension version | Yes | Artifacts, `OPENCODE_VERSION`, `OPENCODE_EXT_VERSION` | New digest on the current tag, or a new tag if users should opt in | Next restart, or when selected |
 | opencode configuration (providers, policies) | Yes | `config/opencode.json` | New digest on the current tag | Next restart |
-| Default endpoint or model | Yes | `argfile.conf`, or `buildArgs` in the BuildConfig ([option A](#option-a-build-the-endpoint-into-the-image)) | New digest on the current tag | Next restart |
+| Endpoint or model built into the image | Yes | `argfile.conf`, or `buildArgs` in the BuildConfig ([option B](#option-b-build-the-endpoint-into-the-image)) | New digest on the current tag | Next restart |
 | A user's API key (expired, revoked, or for another subscription) | No | The user runs `/connect` with a new key | None | At once |
-| Endpoint, model or token of one workbench | No | Workbench environment variables ([option B](#option-b-set-the-endpoint-on-a-workbench)) | None | Next restart |
+| Endpoint, model or token of a workbench | No | Workbench environment variables ([option A](#option-a-set-the-endpoint-on-the-workbench)) | None | Next restart |
 | Rollback | No | Nothing | Previous digest back on the tag | Next restart |
 
 **Why a restart picks up a new digest.** The dashboard stores each workbench's image as an ImageStream tag reference, `image-registry.openshift-image-registry.svc:5000/redhat-ods-applications/codeserver-opencode:3.5`, with `imagePullPolicy: Always`. Every start resolves the tag again. A running workbench keeps its image until it is stopped. On clusters without the internal image registry, the OpenShift AI notebook webhook resolves the tag to its current digest whenever a workbench is created, stopped or started, so the result is the same ([notebook webhook, RHOAI 3.5](https://github.com/red-hat-data-services/kubeflow/blob/rhoai-3.5/components/odh-notebook-controller/controllers/notebook_mutating_webhook.go#L391-L397)).
@@ -424,7 +413,7 @@ Put the previous digest back on the tag with `oc apply`, then restart the affect
 
 | Symptom | Fix |
 |---|---|
-| `opencode run` fails with `Cannot initialize rhoai/: ... requires an endpoint baseURL` | The image has no built-in endpoint, and the workbench sets none. Set `RHOAI_MODEL_URL` and `RHOAI_MODEL_ID` in the image or on the workbench ([Configure the model endpoint](#configure-the-model-endpoint)). |
+| `opencode run` fails with `Cannot initialize rhoai/: ... requires an endpoint baseURL` | The workbench does not set `RHOAI_MODEL_URL` and `RHOAI_MODEL_ID`, and the image has none built in. Add them to the workbench's environment variables ([option A](#option-a-set-the-endpoint-on-the-workbench)), then stop and start the workbench. |
 | `Error: Provider request failed with HTTP 401` | No API key is saved, or the key has expired or been revoked. `opencode auth list` shows whether a key is saved. Create a new key and run `/connect`. If you use environment variables, check the `RHOAI_MODEL_TOKEN` Secret. |
 | HTTP 404 from the endpoint | The endpoint does not know the model ID. On the shared MaaS endpoint, use the full ID from `GET <RHOAI_MODEL_URL>/models`, for example `publishers/<project>/models/<deployment name>`. |
 | opencode keeps retrying with `HTTP 429` | The subscription's token limit has been reached. Raise the per-minute limit ([Before you start](#before-you-start-publish-the-model-through-models-as-a-service)), or wait until the window resets. |

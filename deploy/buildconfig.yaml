@@ -6,7 +6,7 @@
 # spec.output.to to kind: DockerImage, name: <registry>/<repo>:<tag>, and set spec.output.pushSecret.
 # `oc start-build --build-arg` is ignored for binary builds: set build arguments in
 # spec.strategy.dockerStrategy.buildArgs instead (see the commented example below). A BuildConfig cannot
-# read argfile.conf: copy the endpoint values from it into buildArgs.
+# read argfile.conf: to build in an endpoint (README option B), copy its values into buildArgs.
 apiVersion: image.openshift.io/v1
 kind: ImageStream
 metadata:
