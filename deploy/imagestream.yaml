@@ -1,0 +1,51 @@
+# Cluster-wide import of the golden image. Equivalent to
+#   Dashboard > Settings > Environment setup > Workbench images > Import new image
+# Follows the Red Hat procedure "Create a custom image by using the ImageStream CRD" (Red Hat
+# OpenShift AI 3.5 documentation, Creating a workbench), with the labels and policies that the
+# dashboard sets on an imported image.
+#
+#   1. Replace REGISTRY/REPO, DIGEST and GIT_COMMIT with the values of the image you pushed.
+#   2. oc apply -n redhat-ods-applications -f deploy/imagestream.yaml
+#
+# Tags follow the Red Hat convention (see the code-server-notebook ImageStream): one tag per RHOAI
+# release, pinned by digest.
+#   - Patch rebuild (base z-stream update, opencode/extension patch, config change):
+#     change DIGEST on the existing tag. Every workbench picks it up at its next restart.
+#   - New RHOAI release, or a change users must opt into: add a new tag with
+#     workbench-image-recommended "true", set the previous tag to "false". Users switch with
+#     Edit workbench > Version.
+#   - Retire a tag that no workbench uses by removing it, or by adding the annotation
+#     opendatahub.io/image-tag-outdated: "true" (the dashboard then hides it from the version list).
+#     The dashboard treats any value as outdated: never set it to "false".
+apiVersion: image.openshift.io/v1
+kind: ImageStream
+metadata:
+  name: codeserver-opencode
+  namespace: redhat-ods-applications
+  labels:
+    app.kubernetes.io/created-by: byon
+    opendatahub.io/dashboard: "true"
+    opendatahub.io/notebook-image: "true"
+  annotations:
+    opendatahub.io/notebook-image-name: "Code Server + opencode | CPU | Python 3.12"
+    opendatahub.io/notebook-image-desc: "Red Hat OpenShift AI code-server workbench with the opencode CLI and VS Code extension, preconfigured for the approved OpenShift AI model endpoint. In opencode, run /connect and enter your Models-as-a-Service API key."
+    opendatahub.io/notebook-image-url: "REGISTRY/REPO/codeserver-opencode"
+    opendatahub.io/recommended-accelerators: "[]"
+spec:
+  lookupPolicy:
+    local: true
+  tags:
+    - name: "3.5"
+      annotations:
+        # code-server version as reported by `code-server --version` in the image ("... with Code 1.112.0").
+        opendatahub.io/notebook-software: '[{"name":"Python","version":"v3.12","visible":true},{"name":"code-server","version":"4.112","visible":true},{"name":"opencode","version":"2.4.1","visible":true}]'
+        opendatahub.io/notebook-python-dependencies: "[]"
+        opendatahub.io/notebook-build-commit: "GIT_COMMIT"
+        opendatahub.io/workbench-image-recommended: "true"
+      from:
+        kind: DockerImage
+        name: REGISTRY/REPO/codeserver-opencode@sha256:DIGEST
+      importPolicy:
+        importMode: Legacy
+      referencePolicy:
+        type: Source

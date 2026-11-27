@@ -1,0 +1,22 @@
+# Vendored artifacts: downloaded and verified in README step 2, pinned by checksums.sha256.
+# The opencode CLI archive is larger than GitHub's 100 MB file limit.
+artifacts/
+
+# Created locally by README steps 5 and 6. pull-secret.json holds cluster credentials.
+digest.txt
+pull-secret.json
+
+# Never commit credentials or local cluster files.
+kubeconfig
+*.kubeconfig
+.env
+*.pem
+*.key
+*.p12
+creds*.md
+auth.json
+.dockerconfigjson
+
+# Local editor and OS files.
+.DS_Store
+.vscode/
