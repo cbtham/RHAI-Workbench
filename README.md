@@ -354,20 +354,6 @@ Put the previous digest back on the tag with `oc apply`, then restart the affect
 - Follow the [opencode releases](https://github.com/anomalyco/opencode/releases) and the [extension on Open VSX](https://open-vsx.org/extension/sst-dev/opencode). Test the CLI and the extension together.
 - To automate, run the build, scan, push and ImageStream update as a pipeline, for example with OpenShift Pipelines. Trigger it on a schedule or when Red Hat's digest changes, and add an approval step before the ImageStream update.
 
-## Tested
-
-On Red Hat OpenShift AI 3.5.4 and OpenShift Container Platform 4.21:
-
-- The workbench starts with this image as a random UID in group 0, behind the RHOAI authentication proxy.
-- `opencode models` lists only `rhoai/<model>`. A prompt is sent as `POST <RHOAI_MODEL_URL>/chat/completions` with the user's API key as a bearer token.
-- MaaS: a Qwen model deployed as an LLM inference service with the tool-call arguments, published through MaaS, with the image's defaults set to the shared endpoint `https://<maas-gateway-host>/v1` and the model ID `publishers/<project>/models/<deployment name>`. opencode completed multi-step tasks that read and wrote files in the workbench. The short deployment name returned HTTP 404 on the shared endpoint, and `GET /v1/models` listed only the models of the key's subscription. Without `--reasoning-parser`, the model's thinking text appeared in opencode's replies. With `--reasoning-parser qwen3`, vLLM returned it in a separate field and the replies showed only the answer.
-- With the defaults baked in and no environment variables, `opencode models` listed only the MaaS model, and `opencode auth login` offered only "OpenShift AI". Without a key, opencode reported `Error: Provider request failed with HTTP 401`. A key entered at the prompt was used at once, also by an opencode that was already running. It was still saved after the pod was deleted and recreated on the same persistent volume, running under the `restricted-v2` SCC with a random UID, like a workbench.
-- With a subscription limit of 9,000 tokens per minute, opencode received HTTP 429 after its first steps and kept retrying.
-- `code-server --uninstall-extension sst-dev.opencode` reports "Extension 'sst-dev.opencode' is a Built-in extension and cannot be uninstalled".
-- With `EXTENSIONS_GALLERY={}`, installing an extension by ID fails with "No extension gallery service configured".
-- `${NB_PREFIX}/api` redirects to `${NB_PREFIX}/codeserver/healthz/`, which returns 200, and the workbench passes its probes.
-- Patch update: a rebuilt image pushed to the same ImageStream tag did not affect the running workbench. After a stop and start, the workbench ran the new digest. Files on the persistent volume, and the Python and Jupyter extensions that the Red Hat start script had copied there, were unchanged. The opencode extension was still built in and the marketplace was still off.
-
 ## Troubleshooting
 
 | Symptom | Fix |
