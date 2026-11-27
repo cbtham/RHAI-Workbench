@@ -1,0 +1,17 @@
+# Model endpoint for one workbench (README "Configure the model endpoint", option B). Overrides the endpoint
+# built into the image, if any.
+#
+# Replace the two values, then in the OpenShift AI dashboard: Create workbench (or Edit workbench) >
+# Environment variables > Add variable > Variable type: Config Map > Upload, and choose this file.
+# The dashboard reads the keys under data and saves them as a ConfigMap in the project.
+#
+# This file holds no credentials. Users enter their own API key with /connect in opencode.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: opencode-model
+data:
+  # OpenAI-compatible base URL, ending in /v1.
+  RHOAI_MODEL_URL: "https://<maas-gateway-host>/v1"
+  # Model ID, as listed by GET <RHOAI_MODEL_URL>/models.
+  RHOAI_MODEL_ID: "publishers/<project>/models/<deployment name>"

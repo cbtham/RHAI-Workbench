@@ -1,0 +1,2 @@
+# podman reads argfile.conf literally: a Windows line ending would end every value with a carriage return.
+argfile.conf text eol=lf

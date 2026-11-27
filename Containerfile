@@ -47,7 +47,8 @@ ARG OPENCODE_EXT_VERSION=1.0.0
 ARG IMAGE_VENDOR="Internal build"
 # Git commit of this build repository, for traceability (shown in the image labels).
 ARG BUILD_COMMIT=""
-# Org-wide defaults for the model endpoint (a workbench environment variable overrides them). With
+# Org-wide defaults for the model endpoint (a workbench environment variable overrides them). Set them in
+# argfile.conf and build with --build-arg-file argfile.conf (README "Configure the model endpoint"). With
 # Models-as-a-Service: RHOAI_MODEL_URL=https://<maas-gateway-host>/v1 (shared by all MaaS models) and
 # RHOAI_MODEL_ID=publishers/<project>/models/<deployment name>. Users then only enter their own API key
 # with /connect in opencode. Leave empty to configure per workbench. Never pass a key or token here.
