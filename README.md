@@ -22,13 +22,13 @@ The API key belongs to the user's MaaS subscription, so MaaS applies the subscri
 
 opencode takes the endpoint from environment variables. There is no `.env` file and no configuration file to edit. `config/opencode.json` refers to `{env:RHOAI_MODEL_URL}` and `{env:RHOAI_MODEL_ID}`, and opencode fills in the values when it starts.
 
-| Variable | Value | Example with MaaS |
+| Variable | Value | Where to find it with MaaS |
 |---|---|---|
-| `RHOAI_MODEL_URL` | OpenAI-compatible base URL, ending in `/v1` | `https://<maas-gateway-host>/v1` |
-| `RHOAI_MODEL_ID` | Model ID, as listed by `GET <RHOAI_MODEL_URL>/models` | `publishers/<project>/models/<deployment name>` |
-| `RHOAI_MODEL_TOKEN` | Optional API key or token. Set it only as a workbench variable of type Secret, never in the image. Users usually enter their key with `/connect` instead. | A MaaS API key |
+| `RHOAI_MODEL_URL` | OpenAI-compatible base URL, ending in `/v1`, for example `https://<maas-gateway-host>/v1` | **Gen AI studio** → **AI asset endpoints** → **View** in the model's **Endpoints** column: the **External API endpoint**. Add `/v1` if it does not end with it. |
+| `RHOAI_MODEL_ID` | Model ID, for example `publishers/<project>/models/<deployment name>` | **Gen AI studio** → **AI asset endpoints**: the line under the model name. Hover over it to see the full ID, and use all of it. Or list the IDs with the command in [Before you start](#before-you-start-publish-the-model-through-models-as-a-service). |
+| `RHOAI_MODEL_TOKEN` | Optional API key or token. Set it only as a workbench variable of type Secret, never in the image. Users usually enter their key with `/connect` instead. | **Gen AI studio** → **API keys** |
 
-[Before you start](#before-you-start-publish-the-model-through-models-as-a-service) shows how to find the MaaS values. For an endpoint outside MaaS, use its base URL and the model ID that its `/models` endpoint lists.
+[Before you start](#before-you-start-publish-the-model-through-models-as-a-service) has more detail on the MaaS values. For an endpoint outside MaaS, use its base URL and the model ID that its `/models` endpoint lists.
 
 Set the endpoint in one of two places:
 
@@ -49,7 +49,7 @@ When you swap the endpoint or model, keys saved with `/connect` keep working if 
 This is the default: the image built in [step 4](#4-build) has no endpoint. In the OpenShift AI dashboard, open **Create workbench**, or **Edit workbench** for an existing workbench:
 
 1. Under **Environment variables**, click **Add variable**.
-2. Set **Variable type** to **Config Map**. Under **Key / value**, add two pairs: `RHOAI_MODEL_URL` and `RHOAI_MODEL_ID`, with the values from the table above. Instead of typing them, you can choose **Upload** and upload a copy of [deploy/workbench-model-env.yaml](deploy/workbench-model-env.yaml) with your values. **Upload** accepts a ConfigMap YAML file, not a `.env` file.
+2. Set **Variable type** to **Config Map**. Under **Key / value**, enter `RHOAI_MODEL_URL` and its value, click **Add another key / value pair**, and enter `RHOAI_MODEL_ID` and its value. The values are in the table above. Instead of typing them, you can choose **Upload** and upload a copy of [deploy/workbench-model-env.yaml](deploy/workbench-model-env.yaml) with your values. **Upload** accepts a ConfigMap YAML file, not a `.env` file.
 3. Optional, to provide the key without `/connect`: click **Add more variables**, set **Variable type** to **Secret**, and add the key `RHOAI_MODEL_TOKEN`. A key saved with `/connect` takes precedence over it.
 4. Save the workbench.
 
@@ -163,19 +163,22 @@ opencode works with any OpenAI-compatible endpoint. MaaS is the simplest way to 
 
 Write down two values for the workbench environment variables (step 7):
 
-- **Endpoint:** all MaaS models share one OpenAI-compatible endpoint, `https://<maas-gateway-host>/v1`. The dashboard shows it under **Gen AI studio** → **AI asset endpoints** → **View**. You can also get it with `oc`:
+- **Endpoint:** all MaaS models share one OpenAI-compatible endpoint, `https://<maas-gateway-host>/v1`. In the OpenShift AI dashboard, open **Gen AI studio** → **AI asset endpoints**, select the project, and click **View** in the model's **Endpoints** column. Copy the **External API endpoint** and add `/v1` if it does not end with it: the dashboard shows the gateway address, for example `https://<maas-gateway-host>/`, and without `/v1` MaaS rejects opencode's requests with HTTP 403. You can also get the endpoint with `oc`:
 
   ```bash
   echo "https://$(oc get gateway maas-default-gateway -n openshift-ingress \
     -o jsonpath='{.spec.listeners[0].hostname}')/v1"
   ```
 
-- **Model ID:** the model's MaaS ID. For a model deployed in OpenShift AI, it is `publishers/<project>/models/<deployment name>`. To list the IDs that an API key (step 7) may use:
+- **Model ID:** the model's MaaS ID. For a model deployed in OpenShift AI, it is `publishers/<project>/models/<deployment name>`. **AI asset endpoints** shows it under the model name. Hover over it to see the full ID. To list the IDs that an API key (step 7) may use:
 
   ```bash
   read -rsp 'API key: ' MAAS_KEY; echo
-  curl -s -H "Authorization: Bearer $MAAS_KEY" https://<maas-gateway-host>/v1/models
+  curl -s -H "Authorization: Bearer $MAAS_KEY" https://<maas-gateway-host>/v1/models \
+    | python3 -c 'import json, sys; print("\n".join(m["id"] for m in json.load(sys.stdin)["data"]))'
   ```
+
+  This prints one model ID per line, and also works in a workbench terminal. Use the full ID, for example `publishers/<project>/models/<deployment name>`, not only the deployment name.
 
 The older per-model URL, `https://<maas-gateway-host>/<project>/<deployment name>/v1`, also works. With it, the model ID is the short deployment name.
 
@@ -415,6 +418,7 @@ Put the previous digest back on the tag with `oc apply`, then restart the affect
 |---|---|
 | `opencode run` fails with `Cannot initialize rhoai/: ... requires an endpoint baseURL` | The workbench does not set `RHOAI_MODEL_URL` and `RHOAI_MODEL_ID`, and the image has none built in. Add them to the workbench's environment variables ([option A](#option-a-set-the-endpoint-on-the-workbench)), then stop and start the workbench. |
 | `Error: Provider request failed with HTTP 401` | No API key is saved, or the key has expired or been revoked. `opencode auth list` shows whether a key is saved. Create a new key and run `/connect`. If you use environment variables, check the `RHOAI_MODEL_TOKEN` Secret. |
+| HTTP 403 from the endpoint | `RHOAI_MODEL_URL` must end in `/v1`. The External API endpoint that **AI asset endpoints** shows is the gateway address without it. Fix the variable, then stop and start the workbench. |
 | HTTP 404 from the endpoint | The endpoint does not know the model ID. On the shared MaaS endpoint, use the full ID from `GET <RHOAI_MODEL_URL>/models`, for example `publishers/<project>/models/<deployment name>`. |
 | opencode keeps retrying with `HTTP 429` | The subscription's token limit has been reached. Raise the per-minute limit ([Before you start](#before-you-start-publish-the-model-through-models-as-a-service)), or wait until the window resets. |
 | HTTP 400 with `"auto" tool choice requires --enable-auto-tool-choice and --tool-call-parser to be set` | Add these vLLM runtime arguments to the model deployment ([Before you start](#before-you-start-publish-the-model-through-models-as-a-service)). |
