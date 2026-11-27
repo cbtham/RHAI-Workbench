@@ -31,6 +31,8 @@ spec:
       #     value: "https://<maas-gateway-host>/v1"
       #   - name: RHOAI_MODEL_ID
       #     value: "publishers/<project>/models/<deployment name>"
+      #   - name: RHOAI_MODEL_CONTEXT
+      #     value: "32768"
       #   - name: EXTENSIONS_GALLERY
       #     value: "{}"
   output:

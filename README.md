@@ -22,12 +22,13 @@ Without MaaS, the same image calls the model's inference endpoint directly, with
 
 ## Configure the model endpoint
 
-opencode takes the endpoint from environment variables. There is no `.env` file and no configuration file to edit. `config/opencode.json` refers to `{env:RHOAI_MODEL_URL}` and `{env:RHOAI_MODEL_ID}`, and opencode fills in the values when it starts.
+opencode takes the endpoint from environment variables. There is no `.env` file and no configuration file to edit. The configuration refers to `{env:RHOAI_MODEL_URL}`, `{env:RHOAI_MODEL_ID}` and `{env:RHOAI_MODEL_CONTEXT}`, and opencode fills in the values when it starts.
 
 | Variable | Value | Where to find it with MaaS |
 |---|---|---|
 | `RHOAI_MODEL_URL` | OpenAI-compatible base URL. **Must end in `/v1`**, for example `https://<maas-gateway-host>/v1` | **Gen AI studio** → **AI asset endpoints** → **View** in the model's **Endpoints** column: the **External API endpoint**, with `/v1` added |
 | `RHOAI_MODEL_ID` | Model ID, for example `publishers/<project>/models/<deployment name>` | **Gen AI studio** → **AI asset endpoints**: the line under the model name. Hover over it to see the full ID, and use all of it. Or list the IDs with the command in [Before you start](#11-before-you-start-publish-the-model-through-models-as-a-service). |
+| `RHOAI_MODEL_CONTEXT` | Optional. The model's context length in tokens, a whole number such as `16384` or `65536`. Default `32768`. See [Context length](#context-length). | The `--max-model-len` runtime argument of the model deployment |
 | `RHOAI_MODEL_TOKEN` | Optional API key or token. Set it only as a workbench variable of type Secret, never in the image. Users usually enter their key with `/connect` instead. | **Gen AI studio** → **API keys** |
 
 > [!IMPORTANT]
@@ -56,7 +57,7 @@ Keys saved with `/connect` keep working after a swap if the new model is on the 
 This is the default: the image built in [step 1.5](#15-build) has no endpoint. In the OpenShift AI dashboard, open **Create workbench**, or **Edit workbench** for an existing workbench:
 
 1. Under **Environment variables**, click **Add variable**.
-2. Set **Variable type** to **Config Map**. Under **Key / value**, enter `RHOAI_MODEL_URL` and its value, **ending in `/v1`**. Click **Add another key / value pair**, and enter `RHOAI_MODEL_ID` and its value. The values are in the table above. Instead of typing them, you can choose **Upload** and upload a copy of [deploy/workbench-model-env.yaml](deploy/workbench-model-env.yaml) with your values. **Upload** accepts a ConfigMap YAML file, not a `.env` file.
+2. Set **Variable type** to **Config Map**. Under **Key / value**, enter `RHOAI_MODEL_URL` and its value, **ending in `/v1`**. Click **Add another key / value pair**, and enter `RHOAI_MODEL_ID` and its value. If the model's `--max-model-len` is not 32768, add `RHOAI_MODEL_CONTEXT` the same way ([Context length](#context-length)). The values are in the table above. Instead of typing them, you can choose **Upload** and upload a copy of [deploy/workbench-model-env.yaml](deploy/workbench-model-env.yaml) with your values. **Upload** accepts a ConfigMap YAML file, not a `.env` file.
 3. Optional, to provide the key without `/connect`: click **Add more variables**, set **Variable type** to **Secret**, and add the key `RHOAI_MODEL_TOKEN`. A key saved with `/connect` takes precedence over it.
 4. Save the workbench.
 
@@ -68,17 +69,18 @@ To check which endpoint a workbench uses, run `echo "$RHOAI_MODEL_URL $RHOAI_MOD
 
 Use this to give every workbench the same endpoint, so that users set no variables. A workbench that sets its own variables (option A) still overrides it.
 
-1. In [argfile.conf](argfile.conf), remove the `#` in front of both variables and fill in the values. Write one `NAME=value` per line, with no quotes and no spaces around `=`, because podman takes everything after `=` literally:
+1. In [argfile.conf](argfile.conf), remove the `#` in front of the variables you need and fill in the values. Write one `NAME=value` per line, with no quotes and no spaces around `=`, because podman takes everything after `=` literally:
 
    ```text
    RHOAI_MODEL_URL=https://maas.apps.example.com/v1
    RHOAI_MODEL_ID=publishers/team-models/models/my-model
+   RHOAI_MODEL_CONTEXT=65536
    ```
 
 2. Add `--build-arg-file argfile.conf` to the build command in [step 1.5](#15-build). This podman option needs podman 4.5 or later. Docker has no equivalent, so with Docker, pass each value with `--build-arg NAME=value`. A `--build-arg` also overrides the same variable from the file.
 3. Commit `argfile.conf`, so that every image can be traced to the endpoint it was built with. The file holds no secret.
 
-A BuildConfig cannot read `argfile.conf`. Put the same two values in `spec.strategy.dockerStrategy.buildArgs` of [deploy/buildconfig.yaml](deploy/buildconfig.yaml) instead.
+A BuildConfig cannot read `argfile.conf`. Put the same values in `spec.strategy.dockerStrategy.buildArgs` of [deploy/buildconfig.yaml](deploy/buildconfig.yaml) instead.
 
 Anyone who can pull the image can read these values, for example with `podman inspect`. Never put an API key or token in `argfile.conf` or in a build argument.
 
@@ -88,11 +90,31 @@ To swap the endpoint or model, change `argfile.conf`, rebuild and follow [Patch 
 
 `/models` lists one model under the heading **OpenShift AI**: the model ID, for example `publishers/<project>/models/<deployment name>`. The prompt bar shows the same model ID followed by "OpenShift AI". `opencode models` in a terminal prints `rhoai/<model ID>`. To change the heading, edit `providers.rhoai.name` in `config/opencode.json` and rebuild.
 
+### Context length
+
+opencode needs the model's context length: the most tokens the model accepts in one request, prompt and reply together. For a vLLM deployment, that is its `--max-model-len`. opencode reads it from `RHOAI_MODEL_CONTEXT`, and uses 32768 if the variable is not set. Set the variable like the others, on the workbench (option A) or built into the image (option B), to the deployment's `--max-model-len`:
+
+- **Larger than `--max-model-len`:** requests fail with HTTP 400 `This model's maximum context length is <n> tokens`. For example, a model with `--max-model-len=16384` fails on every request if the variable is not set.
+- **Smaller than `--max-model-len`:** works, but opencode summarizes the conversation (compaction) earlier than it needs to.
+
+opencode asks for replies of up to 16384 tokens, and for fewer when the conversation leaves less room, so a request never needs more than the context length. It compacts the conversation when it reaches about:
+
+| `RHOAI_MODEL_CONTEXT` | Compaction at about |
+|---|---|
+| 16384 | 13,900 tokens |
+| 32768 (default) | 16,800 tokens |
+| 65536 | 49,500 tokens |
+
+The first request of a session is already about 7,000 tokens, so 16384 is the practical minimum. Use 32768 or more if GPU memory allows.
+
+The value must be a whole number, with no commas or units. Otherwise opencode ignores it and uses 32768. The variable is read in a file of its own, `/etc/opencode/opencode.jsonc`, so that a bad value cannot disable the policies in `/etc/opencode/opencode.json`.
+
 ### Model settings that are not variables
 
 These are set in `config/opencode.json`, so changing them needs a rebuild:
 
-- **`limit.context` and `limit.output`** (32768 and 16384): `limit.context` must not be larger than the model's `--max-model-len`. `limit.output` is the longest reply opencode asks for. opencode asks for less when the conversation leaves less room in `limit.context`. Because one image can serve workbenches with different models, set `limit.context` for the smallest model that workbenches may use.
+- **`limit.output`** (16384): the longest reply opencode asks for.
+- **`limit.context`** (32768): the context length when `RHOAI_MODEL_CONTEXT` is not set.
 - **Several models in `/models`**: add one entry per model ID under `providers.rhoai.models`. On the shared MaaS endpoint, all models use the same URL and key, as long as the user's subscription includes them.
 
 ## What is in the image
@@ -102,8 +124,8 @@ These are set in `config/opencode.json`, so changing them needs a rebuild:
 | Red Hat code-server workbench image | Base, pinned by digest | Unchanged: Python 3.12, code-server 4.112 (VS Code 1.112), nginx and the Red Hat start scripts |
 | opencode CLI 2.4.1 | `/usr/local/bin/opencode` | Owned by root and read-only for the workbench user. Self-update is disabled. |
 | opencode VS Code extension `sst-dev.opencode` 1.0.0 | `/usr/lib/code-server/lib/vscode/extensions/` | Built-in extension: present in every workbench, cannot be uninstalled, replaced when the image changes |
-| Managed opencode configuration | `/etc/opencode/opencode.json` | Highest precedence. Users and project files cannot override its policies. |
-| Environment variables | `ENV` in the `Containerfile` | `NODE_EXTRA_CA_CERTS` (cluster CA bundle), `OPENCODE_DISABLE_AUTOUPDATE`, `OPENCODE_DISABLE_MODELS_FETCH`, `OPENCODE_DISABLE_FREE_MODELS`, `EXTENSIONS_GALLERY`, `RHOAI_MODEL_URL`, `RHOAI_MODEL_ID` |
+| Managed opencode configuration | `/etc/opencode/opencode.json` and `opencode.jsonc` | Highest precedence. Users and project files cannot override its policies. |
+| Environment variables | `ENV` in the `Containerfile` | `NODE_EXTRA_CA_CERTS` (cluster CA bundle), `OPENCODE_DISABLE_AUTOUPDATE`, `OPENCODE_DISABLE_MODELS_FETCH`, `OPENCODE_DISABLE_FREE_MODELS`, `EXTENSIONS_GALLERY`, `RHOAI_MODEL_URL`, `RHOAI_MODEL_ID`, `RHOAI_MODEL_CONTEXT` |
 
 **Why the built-in extension directory.** The Red Hat image installs its own extensions (Python, Jupyter) into `/opt/app-root/extensions-temp`. Its start script copies them into the user's persistent volume ([run-code-server.sh](https://github.com/red-hat-data-services/notebooks/blob/rhoai-3.5/codeserver/ubi9-python-3.12/run-code-server.sh)). From then on they are user extensions: users can remove or update them, and the copy on the volume decides which version runs. Extensions in the built-in directory are read from the image at every start. The version you ship is the version that runs, including on existing volumes.
 
@@ -124,14 +146,14 @@ opencode works with any OpenAI-compatible endpoint. MaaS is the simplest way to 
    |---|---|
    | `--enable-auto-tool-choice` and `--tool-call-parser=<parser>` | opencode sends tool definitions with every request. Without these arguments, vLLM rejects the request with HTTP 400. Use the tool-call parser that vLLM documents for your model family. |
    | `--reasoning-parser=<parser>` | For reasoning models. Without it, the model's thinking text appears in opencode's replies. |
-   | `--max-model-len=<tokens>` | The first request of a session is already about 5,000 to 7,000 tokens (system prompt, tool definitions and the task), and the conversation grows with every step. Use 32768 or more. It must be at least `limit.context` in `config/opencode.json` (32768, step 1.4), or requests fail with HTTP 400. |
+   | `--max-model-len=<tokens>` | The first request of a session is already about 5,000 to 7,000 tokens (system prompt, tool definitions and the task), and the conversation grows with every step. Use 32768 or more if GPU memory allows. 16384 is the practical minimum. If the value is not 32768, workbenches must set `RHOAI_MODEL_CONTEXT` to the same number ([Context length](#context-length)). |
 
 3. Also under **Advanced settings**, check **Publish as MaaS**.
 4. Under **Settings** → **MaaS governance** → **Subscriptions**, create a subscription with the user groups, the model and a token limit. Keep **Create authorization policy** checked. MaaS serves a model only when both a subscription and an authorization policy include it.
 
 **Size token limits for an agent.** Every opencode step sends the whole conversation again, so one task can use tens of thousands of tokens in a minute. With a limit of 10,000 tokens per minute, opencode receives HTTP 429 after one or two steps and keeps retrying, which looks like a hang. Allow several steps per minute for each user, and cap total use with a longer window, such as hours or days.
 
-Write down two values for the workbench environment variables (step 1.8):
+Write down the values for the workbench environment variables (step 1.8):
 
 - **Endpoint:** all MaaS models share one OpenAI-compatible endpoint, `https://<maas-gateway-host>/v1`. In the OpenShift AI dashboard, open **Gen AI studio** → **AI asset endpoints**, select the project, and click **View** in the model's **Endpoints** column. Copy the **External API endpoint** and add `/v1` if it does not end with it: the dashboard shows the gateway address, for example `https://<maas-gateway-host>/`, and without `/v1` MaaS rejects opencode's requests with HTTP 403. You can also get the endpoint with `oc`:
 
@@ -149,6 +171,8 @@ Write down two values for the workbench environment variables (step 1.8):
   ```
 
   This prints one model ID per line, and also works in a workbench terminal. Use the full ID, for example `publishers/<project>/models/<deployment name>`, not only the deployment name.
+
+- **Context length:** the `--max-model-len` runtime argument from the list above. Users set it as `RHOAI_MODEL_CONTEXT` only if it is not 32768 ([Context length](#context-length)).
 
 The older per-model URL, `https://<maas-gateway-host>/<project>/<deployment name>/v1`, also works. With it, the model ID is the short deployment name.
 
@@ -183,16 +207,16 @@ The artifacts are not committed (see `.gitignore`): the CLI archive is larger th
 
 ### 1.4 Review the opencode configuration
 
-`config/opencode.json` becomes `/etc/opencode/opencode.json`. That is the managed configuration file that opencode reads on Linux with the highest precedence ([Enterprise](https://opencode.ai/docs/enterprise/), [Config](https://opencode.ai/docs/config/)). The configuration:
+`config/opencode.json` becomes `/etc/opencode/opencode.json`, and `config/opencode.jsonc`, which only sets the context length, becomes `/etc/opencode/opencode.jsonc`. That is the managed configuration that opencode reads on Linux with the highest precedence ([Enterprise](https://opencode.ai/docs/enterprise/), [Config](https://opencode.ai/docs/config/)). The configuration:
 
-- Defines one provider, `rhoai`, named "OpenShift AI", with opencode's built-in OpenAI-compatible client, so nothing is downloaded at runtime. The base URL and model ID come from the environment variables `RHOAI_MODEL_URL` and `RHOAI_MODEL_ID`, set on the workbench or built into the image ([Configure the model endpoint](#configure-the-model-endpoint)).
+- Defines one provider, `rhoai`, named "OpenShift AI", with opencode's built-in OpenAI-compatible client, so nothing is downloaded at runtime. The base URL, model ID and context length come from the environment variables `RHOAI_MODEL_URL`, `RHOAI_MODEL_ID` and `RHOAI_MODEL_CONTEXT`, set on the workbench or built into the image ([Configure the model endpoint](#configure-the-model-endpoint)).
 - Takes the API key from the user. Each user enters their own key once with `/connect` (step 1.8), and opencode saves it on the workbench's persistent volume. A `RHOAI_MODEL_TOKEN` environment variable also works, for example for automation. A key saved with `/connect` takes precedence over it.
 - Sets policies that deny every other provider (`provider.use`) and web search (`websearch.use`). Connecting integrations and accounts (`integration.connect`) is denied for everything except `rhoai`, so `/connect` offers only "OpenShift AI". Users can enter their key but cannot connect other providers or services.
 - Sets `"share": "disabled"`, so sessions cannot be published as share links, and `"update": "disable"`.
 
 The `Containerfile` adds `OPENCODE_DISABLE_AUTOUPDATE` (no self-update), `OPENCODE_DISABLE_MODELS_FETCH` (no model catalogue download from models.dev) and `OPENCODE_DISABLE_FREE_MODELS` (no free hosted models).
 
-`limit.context` (32768) must not be larger than vLLM's `--max-model-len` for any model you serve. `limit.output` (16384) is the longest reply opencode asks for. opencode asks for less when the conversation leaves less room in `limit.context`, so a request never needs more than `limit.context`. You can also ship shared agents, commands and skills under `/etc/opencode/` (see Locations in the [Config](https://opencode.ai/docs/config/) docs).
+`limit.output` (16384) is the longest reply opencode asks for, and `limit.context` (32768) is the context length when `RHOAI_MODEL_CONTEXT` is not set ([Context length](#context-length)). You can also ship shared agents, commands and skills under `/etc/opencode/` (see Locations in the [Config](https://opencode.ai/docs/config/) docs).
 
 ### 1.5 Build
 
@@ -257,7 +281,7 @@ The change rolls out to every node, which can take some time. OpenShift uses the
 Each user does this:
 
 1. Create an API key: **Gen AI studio** → **API keys** → **Create API key**. Choose your subscription and an expiration, then copy the key. It starts with `sk-oai-` and is shown only once.
-2. In a data science project, create a workbench with the image **Code Server + opencode | CPU | Python 3.12**, version `3.5`. Under **Environment variables**, add `RHOAI_MODEL_URL` (ending in `/v1`) and `RHOAI_MODEL_ID` as a Config Map, with the endpoint and model ID from your platform team ([option A](#option-a-set-the-endpoint-on-the-workbench)). Skip this if the endpoint is built into the image ([option B](#option-b-build-the-endpoint-into-the-image)).
+2. In a data science project, create a workbench with the image **Code Server + opencode | CPU | Python 3.12**, version `3.5`. Under **Environment variables**, add `RHOAI_MODEL_URL` (ending in `/v1`) and `RHOAI_MODEL_ID` as a Config Map, with the endpoint and model ID from your platform team, and `RHOAI_MODEL_CONTEXT` if they give you a context length other than 32768 ([option A](#option-a-set-the-endpoint-on-the-workbench)). Skip this if the endpoint is built into the image ([option B](#option-b-build-the-endpoint-into-the-image)).
 3. Open the workbench and start opencode: open a terminal and run `opencode`, or click the opencode button in the editor title bar.
 4. Type `/connect`, choose **OpenShift AI** and paste the API key. Or run `opencode auth login rhoai` in a terminal, which shows the same prompt.
 
@@ -321,7 +345,7 @@ On the project's **Deployments** tab, wait until the model is running, then writ
     | python3 -c 'import json, sys; [print(m["id"], m.get("max_model_len")) for m in json.load(sys.stdin)["data"]]'
   ```
 
-  This prints the model ID and the model's maximum context length, for example `my-model 32768`. It also works in a workbench terminal.
+  This prints the model ID and the model's context length, for example `my-model 32768`. If the context length is not 32768, set it as `RHOAI_MODEL_CONTEXT` in step 2.3. The command also works in a workbench terminal.
 
 > [!IMPORTANT]
 > `RHOAI_MODEL_URL` must end in `/v1`. The **Inference endpoints** column shows the URL without it. Without `/v1`, every opencode request fails with HTTP 404.
@@ -330,7 +354,7 @@ The internal endpoint has a certificate from the OpenShift service CA. OpenShift
 
 ### 2.3 Create the workbench
 
-1. Create a workbench with the image **Code Server + opencode | CPU | Python 3.12**. Under **Environment variables**, add `RHOAI_MODEL_URL` (ending in `/v1`) and `RHOAI_MODEL_ID` as a **Config Map**, as in [option A](#option-a-set-the-endpoint-on-the-workbench). Or upload a copy of [deploy/workbench-model-env.yaml](deploy/workbench-model-env.yaml) with your values.
+1. Create a workbench with the image **Code Server + opencode | CPU | Python 3.12**. Under **Environment variables**, add `RHOAI_MODEL_URL` (ending in `/v1`) and `RHOAI_MODEL_ID` as a **Config Map**, and `RHOAI_MODEL_CONTEXT` if the context length from step 2.2 is not 32768, as in [option A](#option-a-set-the-endpoint-on-the-workbench). Or upload a copy of [deploy/workbench-model-env.yaml](deploy/workbench-model-env.yaml) with your values.
 2. Click **Add more variables**, set **Variable type** to **Secret**, and add the key `RHOAI_MODEL_TOKEN` with the token.
 3. Start the workbench, open a terminal and check the connection:
 
@@ -341,11 +365,9 @@ The internal endpoint has a certificate from the OpenShift service CA. OpenShift
 
 Users do not run `/connect`. A key saved with `/connect` takes precedence over `RHOAI_MODEL_TOKEN`, so if the workbench used MaaS before, remove the saved key with `opencode auth logout rhoai`.
 
-To use another model, change all three values under **Edit workbench**, because each deployment has its own endpoint and token, then stop and start the workbench.
+To use another model, change the endpoint, model ID and token under **Edit workbench**, because each deployment has its own, and `RHOAI_MODEL_CONTEXT` if the context length differs. Then stop and start the workbench.
 
 **The token is a shared credential.** Anyone who has it can call the model, without token limits or usage per user, until you remove its service account from the deployment. Anyone with edit access to the workbench's project can read the Secret. Give each team its own token (step 2.1). Use MaaS when every user needs their own key and limits.
-
-**Context length.** The image allows a 32768-token context and replies of up to 16384 tokens (`limit.context` and `limit.output` in `config/opencode.json`). The deployment's `--max-model-len` must be 32768 or more. With a smaller value, requests fail with HTTP 400 `This model's maximum context length is <n> tokens`. With `--max-model-len=16384`, every request fails. Lowering `limit.context` instead does not help much, because opencode summarizes the conversation (compaction) once it reaches `limit.context` minus about 16,000 tokens.
 
 ## 3.0 Maintenance, Update, Patching
 
@@ -451,7 +473,7 @@ Put the previous digest back on the tag with `oc apply`, then restart the affect
 | `Error: Provider request failed with HTTP 401` | No API key is saved, or the key has expired or been revoked. `opencode auth list` shows whether a key is saved. Create a new key and run `/connect`. If you use environment variables, check the `RHOAI_MODEL_TOKEN` Secret. With [direct inference](#20-direct-model-inference), it must hold a current token of that deployment, and no key from an earlier MaaS setup may be saved: remove one with `opencode auth logout rhoai`. |
 | HTTP 403 from the endpoint | `RHOAI_MODEL_URL` must end in `/v1`. The External API endpoint that **AI asset endpoints** shows is the gateway address without it. Fix the variable, then stop and start the workbench. |
 | HTTP 404 from the endpoint | The endpoint does not know the model ID. On the shared MaaS endpoint, use the full ID from `GET <RHOAI_MODEL_URL>/models`, for example `publishers/<project>/models/<deployment name>`. With [direct inference](#20-direct-model-inference), `RHOAI_MODEL_URL` must end in `/v1`, and the model ID is the deployment name that the same request lists. |
-| HTTP 400 with `This model's maximum context length is <n> tokens` | The deployment's `--max-model-len` is smaller than `limit.context` in `config/opencode.json` (32768). Raise `--max-model-len` to 32768 or more ([Context length](#23-create-the-workbench)). |
+| HTTP 400 with `This model's maximum context length is <n> tokens` | `RHOAI_MODEL_CONTEXT`, or 32768 if it is not set, is larger than the deployment's `--max-model-len`. Set `RHOAI_MODEL_CONTEXT` to the `--max-model-len` value, then stop and start the workbench ([Context length](#context-length)). |
 | opencode keeps retrying with `HTTP 429` | The subscription's token limit has been reached. Raise the per-minute limit ([Before you start](#11-before-you-start-publish-the-model-through-models-as-a-service)), or wait until the window resets. |
 | HTTP 400 with `"auto" tool choice requires --enable-auto-tool-choice and --tool-call-parser to be set` | Add these vLLM runtime arguments to the model deployment ([Before you start](#11-before-you-start-publish-the-model-through-models-as-a-service)). |
 | Replies include the model's reasoning text | Add the `--reasoning-parser` runtime argument for your model to the deployment. |

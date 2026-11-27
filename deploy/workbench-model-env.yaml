@@ -1,7 +1,7 @@
 # Model endpoint for one workbench (README "Configure the model endpoint", option A, the default).
 # Overrides an endpoint built into the image, if any.
 #
-# Replace the two values, then in the OpenShift AI dashboard: Create workbench (or Edit workbench) >
+# Replace the values, then in the OpenShift AI dashboard: Create workbench (or Edit workbench) >
 # Environment variables > Add variable > Variable type: Config Map > Upload, and choose this file.
 # The dashboard reads the keys under data and saves them as a ConfigMap in the project.
 #
@@ -21,3 +21,7 @@ data:
   # Model ID. MaaS: as shown in AI asset endpoints. Direct: the deployment name.
   # A different model ID selects a different model.
   RHOAI_MODEL_ID: "publishers/<project>/models/<deployment name>"
+  # Context length in tokens: the model's --max-model-len, as a whole number with no commas, for example
+  # 16384, 32768 or 65536. Must not be larger than --max-model-len, or requests fail with HTTP 400.
+  # Remove this line to use the image default, 32768.
+  RHOAI_MODEL_CONTEXT: "32768"

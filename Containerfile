@@ -2,6 +2,7 @@
 #   - opencode CLI            -> /usr/local/bin/opencode
 #   - sst-dev.opencode (VSIX) -> code-server built-in extensions (every user, every workbench, cannot be uninstalled)
 #   - admin-managed config    -> /etc/opencode/opencode.json (highest precedence, policies cannot be overridden)
+#                                and opencode.jsonc (context length from RHOAI_MODEL_CONTEXT)
 #
 # BASE_IMAGE is the exact Red Hat image behind the RHOAI "Code Server | Data Science | CPU | Python 3.12"
 # workbench (ImageStream code-server-notebook, tag 3.5, RHOAI 3.5.4). Re-pin it after every RHOAI upgrade:
@@ -20,7 +21,7 @@ ARG OPENCODE_EXT_VERSION=1.0.0
 USER 0
 WORKDIR /staging
 COPY artifacts/ ./
-COPY config/opencode.json ./etc/opencode/opencode.json
+COPY config/opencode.json config/opencode.jsonc ./etc/opencode/
 RUN set -euo pipefail \
  && tar -xzf opencode-cli/opencode-linux-x64.tar.gz --no-same-owner opencode \
  && chmod 0755 opencode \
@@ -52,6 +53,9 @@ ARG BUILD_COMMIT=""
 # and RHOAI_MODEL_ID=publishers/<project>/models/<deployment name>. Never pass a key or token here.
 ARG RHOAI_MODEL_URL=""
 ARG RHOAI_MODEL_ID=""
+# Optional model context length in tokens, the model's --max-model-len (README "Context length"). Empty by
+# default: opencode then uses 32768 from config/opencode.json. A workbench variable overrides it.
+ARG RHOAI_MODEL_CONTEXT=""
 # Extension marketplace that users see in code-server.
 #   {}      (default) no marketplace: users cannot install or update extensions from the internet, so
 #           the versions baked into this image are the only ones available.
@@ -86,6 +90,7 @@ ENV NODE_EXTRA_CA_CERTS=/etc/pki/tls/custom-certs/ca-bundle.crt \
     OPENCODE_DISABLE_FREE_MODELS=true \
     EXTENSIONS_GALLERY=${EXTENSIONS_GALLERY} \
     RHOAI_MODEL_URL=${RHOAI_MODEL_URL} \
-    RHOAI_MODEL_ID=${RHOAI_MODEL_ID}
+    RHOAI_MODEL_ID=${RHOAI_MODEL_ID} \
+    RHOAI_MODEL_CONTEXT=${RHOAI_MODEL_CONTEXT}
 
 USER 1001
