@@ -13,7 +13,7 @@
       },
       "models": {
         "{env:RHOAI_MODEL_ID}": {
-          "name": "{env:RHOAI_MODEL_ID} (OpenShift AI)",
+          "name": "{env:RHOAI_MODEL_ID}",
           "capabilities": {
             "tools": true,
             "input": ["text"],
